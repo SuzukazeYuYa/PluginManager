@@ -840,8 +840,10 @@ internal sealed class MainWindow : Window
 
         var avail = ImGui.GetContentRegionAvail();
         var bodyHeight = Math.Max(160f, avail.Y - 2f);
+        // 列表宽度按最长的集合名称自适应，保证名称完整显示（名称/插件数/操作三栏都不截断）。
+        var listWidth = ComputeGroupListWidth(groups, avail.X);
 
-        ImGui.BeginChild(exclusive ? "##pmExclusiveList" : "##pmPersistentList", new Vector2(330f, bodyHeight), true);
+        ImGui.BeginChild(exclusive ? "##pmExclusiveList" : "##pmPersistentList", new Vector2(listWidth, bodyHeight), true);
         DrawGroupList(groups, selectedId, kind);
         ImGui.EndChild();
 
@@ -967,6 +969,33 @@ internal sealed class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// 计算集合列表需要的宽度：名称列取所有集合名称中实际最宽者（不小于列头“名称”），
+    /// 加上插件数列（不小于“插件数”列头）、行内按钮列、间距与子窗口边框/内边距/垂直滚动条预留。
+    /// 上限为页签宽度的 60%，只有极长名称在窄窗口下才会省略截断（悬停可看全文）。
+    /// </summary>
+    private static float ComputeGroupListWidth(List<PluginGroup> groups, float availableWidth)
+    {
+        var nameColumn = ImGui.CalcTextSize("名称").X;
+        var countColumn = ImGui.CalcTextSize("插件数").X;
+        foreach (var g in groups)
+        {
+            nameColumn = MathF.Max(nameColumn, ImGui.CalcTextSize(g.Name).X);
+            countColumn = MathF.Max(countColumn, ImGui.CalcTextSize($"{g.Plugins.Count} 个").X);
+        }
+
+        var style = ImGui.GetStyle();
+        const float leftPad = 10f;
+        const float nameCountGap = 10f;
+        const float countButtonGap = 8f;
+        const float rightPad = 6f;
+        var content = leftPad + nameColumn + nameCountGap + countColumn + countButtonGap + GroupRowActionWidth + rightPad;
+        // 子窗口：左右内边距 + 边框 + 预留垂直滚动条宽度（列表超长出现滚动条时也不挤压名称列）。
+        var chrome = style.WindowPadding.X * 2f + 4f + MathF.Max(style.ScrollbarSize, 12f);
+        var maxWidth = MathF.Max(280f, availableWidth * 0.6f);
+        return Math.Clamp(content + chrome, 280f, maxWidth);
+    }
+
     private void DrawGroupList(List<PluginGroup> groups, string? selectedId, GroupType kind)
     {
         var exclusive = kind == GroupType.Exclusive;
@@ -1030,7 +1059,8 @@ internal sealed class MainWindow : Window
                 countText);
 
             // 名称：激活/开启的集合高亮，其余为普通亮色；不再写“已激活/未激活（已开启/已关闭）”。
-            var nameMaxWidth = Math.Max(40f, countRightX - countTextWidth - 10f - (p0.X + 10f));
+            // 宽度按子窗口内容坐标计算（名称从 x=10 起，到数量文字左侧留 10px 间隔为止）；列表宽度已按最长名称自适应，正常不会截断。
+            var nameMaxWidth = Math.Max(40f, countRightX - countTextWidth - 10f - 10f);
             var nameText = FitText(g.Name, nameMaxWidth);
             var nameColor = isOn ? (exclusive ? Teal : Gold) : normalName;
             drawList.AddText(new Vector2(p0.X + 10f, textY), ImGui.GetColorU32(nameColor), nameText);
