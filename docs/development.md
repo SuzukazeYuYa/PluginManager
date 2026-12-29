@@ -71,6 +71,7 @@ Core\                       纯逻辑，不引用 Dalamud，测试工程直接�
   Configuration.cs          配置数据（Groups / ActiveExclusiveId / Favorites）+ Normalize() 修正脏数据
   PluginChange.cs           规划结果（InternalName, Enable, Reason）
   ImportSource.cs           导入来源模型（原合集名 + 其中已启用插件的内部名）
+  FavoriteNameDisplay.cs    收藏夹名称规则（8 个汉字宽常量、英文名判定、首字母缩写）
   GroupPlanner.cs           全部分组规则（查询 / 增删改 / 开关 / 切换 / 移出 / 删除 / 重新应用 / 从合集导入 / 收藏夹归属）
 Runtime\                    与 Dalamud 对接
   PluginEntry.cs            插件快照（含 Manifest、SourcePlugin 供取图标）+ 运行状态枚举 + ApplyResult
@@ -105,7 +106,7 @@ Tests\CoreTests\            GroupPlanner 控制台单元测试（75 个断言）
 - **手动开关**：`IsLockedOn` 为真（已开启常驻集合或当前激活情景持有）禁止关闭，`GroupPlanner.CanManuallyDisable` 给出持有者文案；其余允许，下一次集合操作或「重新应用分组规则」校正。
 - **删除集合**：等价于先关闭/停用（受同样的常驻/交集保护），再移除数据。
 - **从插件合集导入**（`ImportFromCollections`）：纯数据导入、不产生运行时变更；只保留已启用且已安装的成员；新集合默认 off；重名/超长按 ` (2)`、` (3)`… 生成合法且 ≤24 字符的唯一名称；空成员来源跳过并给出原因（`ImportOutcome`）。导入后立即保存配置并写入 Dalamud 日志与聊天栏摘要。
-- **收藏夹**（`Configuration.Favorites`，全局唯一、不进 `Groups`）：只存内部名列表，不算常驻/互斥成员，`IsManaged / IsLockedOn / IsWantedByGroups / Reapply / SwitchExclusive` 均看不到它（单测覆盖）；归属增删用 `GroupPlanner.AddFavorite / RemoveFavorite`（纯数据、不改运行状态，`合集管理` 弹窗底部「收藏夹」勾选框调用并立即保存）。首页「快捷操作」页顶部渲染（`CollectFavoriteEntries()` 取 `_config.Favorites` 中已安装且非自身的条目，没有则整段不显示）：每个条目是 `DrawFavoriteItem` 自绘的圆角底板 + 22px 图标 + 名称 + 18px 高的小号胶囊滑块（`DrawToggleSwitchVisual` 纯绘制可复用，`DrawToggleSwitch` 只是“隐形按钮 + 该方法”），状态完全用轨道颜色/圆钮位置表达，不写“已开启/已关闭”。点击滑块走 `ManualToggle`：开启永远允许，关闭在 `IsLockedOn`（已开启常驻或当前情景持有）时禁用并提示持有者；因此收藏夹插件可被情景/常驻操作自由改变，也允许在关闭时手动开启。
+- **收藏夹**（`Configuration.Favorites`，全局唯一、不进 `Groups`）：只存内部名列表，不算常驻/互斥成员，`IsManaged / IsLockedOn / IsWantedByGroups / Reapply / SwitchExclusive` 均看不到它（单测覆盖）；归属增删用 `GroupPlanner.AddFavorite / RemoveFavorite`（纯数据、不改运行状态，`合集管理` 弹窗底部「收藏夹」勾选框调用并立即保存）。首页「快捷操作」页顶部渲染（`CollectFavoriteEntries()` 取 `_config.Favorites` 中已安装且非自身的条目，没有则整段不显示）：每个条目是 `DrawFavoriteItem` 自绘的圆角底板 + 22px 图标 + 名称 + 18px 高的小号胶囊滑块（`DrawToggleSwitchVisual` 纯绘制可复用，`DrawToggleSwitch` 只是“隐形按钮 + 该方法”），状态完全用轨道颜色/圆钮位置表达，不写“已开启/已关闭”。**条目固定宽度**：`FavoriteNameMaxWidth()` = `CalcTextSize("汉").X × 8`（8 个汉字宽，随字体缩放），`FavoriteChipWidth()` = 内边距×2 + 图标 + 间距 + 名称栏 + 间距 + 开关，所有条目等宽便于成列。**名称放不下时** `FavoriteDisplayName`：英文名（`FavoriteNameDisplay.IsEnglishName`：非空且全为 ASCII）改用 `AbbreviateEnglish` 首字母缩写（按非字母数字分词取各词首字母，单词取大写字母，不足两个字母退回词首大写；缩写仍放不下再 `FitText`），中文等非英文名直接 `FitText` 省略；名称被缩写/截断时悬停名称区域（管理模式下悬停整块）显示完整名称。点击滑块走 `ManualToggle`：开启永远允许，关闭在 `IsLockedOn`（已开启常驻或当前情景持有）时禁用并提示持有者；因此收藏夹插件可被情景/常驻操作自由改变，也允许在关闭时手动开启。
 - **收藏夹拖动排序**：标题行右侧「管理 / 取消」按钮切换 `_favoriteManageMode`。管理模式中每个收藏条目用 `InvisibleButton("##pmFavDrag_<内部名>")` 作为整块拖放项：`BeginDragDropSource` 记录 `_dragFavoriteIndex`（显示下标）并 `SetDragDropPayload(FavoriteDragPayloadType, {1}, 0)`，`BeginDragDropTarget` 里 `AcceptDragDropPayload(...).IsDelivery()` 时调用 `MoveFavoriteByDisplayedIndex(from, to)` → `GroupPlanner.MoveFavorite(config, 源内部名, 目标内部名)`（移除源后在目标原下标插入：向后拖落在目标之后、向前拖落在目标之前，单测覆盖）并立即 `Save()`；此时开关仅以 `DrawToggleSwitchVisual` 画静态图形（压暗逻辑保留），整块悬停有亮边与“按住拖动调整收藏夹顺序”提示。点「取消」退出管理模式、恢复滑块点击。
 - **排版与布局**：
   - 底部状态栏（“就绪”行）与「操作记录」已整体移除：窗口 = 顶部标题/统计行 + `##pmTabArea` 子窗口（高度取剩余全部高度，WindowPadding 置 0）。操作进行中改在顶部统计行右侧显示黄色「处理中…」；操作结果/错误提示由 `ShowNotice` 统一 `Notify` 到聊天栏并写 `IPluginLog`（`AppendLog` 不再保留内存历史）。
@@ -118,7 +119,7 @@ Tests\CoreTests\            GroupPlanner 控制台单元测试（75 个断言）
 ## 6. 测试
 
 `Tests\CoreTests\Program.cs` 为纯控制台断言（无第三方框架），覆盖：
-常驻开关与共享保护；未开启常驻不构成保护；情景切换基本/交集不动/常驻保护/清扫未激活互斥集合；关闭情景；从无常驻激活；加入/移出成员；已由他组持有的加入；删除各类集合；手动开关锁定；重新应用；集合名校验与 `Normalize()` 脏数据修正；重复切换同一情景无变更；从合集导入（过滤未安装、默认 off、空/全未安装来源跳过并说明、重名与超长名称生成合法唯一名）；收藏夹（增删去重、不算已分组/不锁定/不进重新应用/不被切换清扫、与常驻锁定关系、`MoveFavorite` 前后拖动/相邻/自身/不存在、`Normalize` 清理）。当前共 98 项断言。
+常驻开关与共享保护；未开启常驻不构成保护；情景切换基本/交集不动/常驻保护/清扫未激活互斥集合；关闭情景；从无常驻激活；加入/移出成员；已由他组持有的加入；删除各类集合；手动开关锁定；重新应用；集合名校验与 `Normalize()` 脏数据修正；重复切换同一情景无变更；从合集导入（过滤未安装、默认 off、空/全未安装来源跳过并说明、重名与超长名称生成合法唯一名）；收藏夹（增删去重、不算已分组/不锁定/不进重新应用/不被切换清扫、与常驻锁定关系、`MoveFavorite` 前后拖动/相邻/自身/不存在、名称显示规则：英文名判定/驼峰与分词缩写/退回与空值、`Normalize` 清理）。当前共 109 项断言。
 
 ```
 dotnet run --project Tests\CoreTests -c Release
@@ -142,6 +143,7 @@ dotnet run --project Tests\CoreTests -c Release
 10. 从插件合集导入：在「常驻集合」或「情景模式」页点顶部工具条的「从插件合集导入」→ 弹窗列出原生合集（名称/启用数/已安装数）→ 切换「导入为」单选 → 全选可导入 / 清空 / 多选 → 导入所选：新建对应类型且未开启的集合、成员与原生合集启用项一致（未安装被忽略并记日志）、重名追加 (2)、聊天栏出现导入摘要、操作明细写入 `/xllog`；再次打开弹窗列表应即时反映当前原生合集；若原生没有合集时显示空提示。
 11. 收藏夹：未收藏任何插件时「快捷操作」页顶部没有收藏夹区域；在插件列表某插件的「合集管理」弹窗底部勾选「加入收藏夹」→ 快捷操作页顶部出现「收藏夹」区，条目为 图标 + 名称 + 胶囊滑块（开启蓝轨圆钮在右、关闭灰轨圆钮在左，无文字状态）；点关闭插件的滑块 → 插件开启、滑块变蓝；再点 → 关闭；把该插件加入并开启某个常驻集合或激活含它的情景 → 滑块压暗不可点、悬停提示持有者；关闭该集合/关闭情景后滑块恢复可点；切换情景时收藏夹中属于其他情景的插件会被照常关闭；取消「加入收藏夹」后条目消失；全部取消后区域隐藏；重载插件后收藏夹保留。
 12. 收藏夹拖动排序：点「收藏夹」标题行右侧「管理」→ 按钮变「取消」并出现拖动提示，条目开关变为不可点图形；把一个条目按住拖到另一条目上松手 → 顺序按“向后拖落在目标之后、向前拖落在目标之前”调整并立即生效（重载插件后顺序保持）；拖动时显示条目名预览；悬停条目描亮边并提示“按住拖动调整收藏夹顺序”；点「取消」退出拖动模式、恢复滑块点击；收藏夹为空时管理状态自动复位。
+13. 收藏夹固定宽度与名称缩写：所有收藏条目等宽（名称栏 8 个汉字宽）；不超过 8 个汉字的中文名和短英文名完整显示；超过 8 个汉字的中文名以省略号截断、悬停看全名；超过宽度的英文名显示为首字母缩写（如 AutoRetainer→AR、SomethingLongName→SLN、auto_retainer_plus→ARP），悬停看全名；调整界面字体缩放后宽度随字体等比变化。
 
 ## 8. Dalamud 更新后的排查
 

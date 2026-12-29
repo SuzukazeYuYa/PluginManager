@@ -27,7 +27,6 @@ internal sealed class MainWindow : Window
     private const float FavoriteSwitchHeight = 18f;
     private const float FavoriteChipHeight = 32f;
     private const float FavoriteChipPadding = 8f;
-    private const float FavoriteNameMaxWidth = 160f;
     private const float MemberIconSize = 20f;
     private const string FavoriteDragPayloadType = "PM_FAVORITE";
 
@@ -308,7 +307,7 @@ internal sealed class MainWindow : Window
             for (var i = 0; i < favorites.Count; i++)
             {
                 var entry = favorites[i];
-                var itemWidth = FavoriteItemWidth(entry);
+                var itemWidth = FavoriteChipWidth();
                 if (hasFavoritePrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + itemWidth <= favoriteLineRight)
                     ImGui.SameLine(0f, QuickButtonSpacing);
 
@@ -436,9 +435,28 @@ internal sealed class MainWindow : Window
         ImGui.PopStyleColor();
     }
 
-    /// <summary>收藏夹条目宽度（图标 + 名称 + 图形开关 + 内边距），用于外层按可用宽度自动换行。</summary>
-    private static float FavoriteItemWidth(PluginEntry p) =>
-        FavoriteChipPadding * 2f + FavoriteIconSize + 6f + ImGui.CalcTextSize(FitText(p.Name, FavoriteNameMaxWidth)).X + 10f + FavoriteSwitchWidth;
+    /// <summary>收藏夹名称栏固定宽度 = 8 个汉字宽（按当前字体实际像素计算，字体缩放时同步变化）。</summary>
+    private static float FavoriteNameMaxWidth() => ImGui.CalcTextSize("汉").X * FavoriteNameDisplay.MaxFullWidthCharacters;
+
+    /// <summary>收藏夹条目固定宽度：内边距 + 图标 + 间距 + 8 个汉字宽的名称栏 + 间距 + 图形开关 + 内边距。</summary>
+    private static float FavoriteChipWidth() =>
+        FavoriteChipPadding * 2f + FavoriteIconSize + 6f + FavoriteNameMaxWidth() + 10f + FavoriteSwitchWidth;
+
+    /// <summary>
+    /// 收藏夹条目显示名：能放下就完整显示；放不下时，英文名改用首字母缩写（缩写仍放不下再省略截断），
+    /// 中文等非英文名直接省略截断。悬停条目可看完整名称。
+    /// </summary>
+    private static string FavoriteDisplayName(string name)
+    {
+        var maxWidth = FavoriteNameMaxWidth();
+        if (ImGui.CalcTextSize(name).X <= maxWidth)
+            return name;
+
+        if (FavoriteNameDisplay.IsEnglishName(name))
+            return FitText(FavoriteNameDisplay.AbbreviateEnglish(name), maxWidth);
+
+        return FitText(name, maxWidth);
+    }
 
     /// <summary>按配置顺序收集「已安装且非自身」的收藏插件（未安装的收藏项不显示，也不参与排序下标）。</summary>
     private List<PluginEntry> CollectFavoriteEntries()
@@ -477,9 +495,9 @@ internal sealed class MainWindow : Window
         var isOn = p.IsChecked;
         var canToggle = !manageMode && !busy && !locked && !p.IsBusyState;
 
-        var nameText = FitText(p.Name, FavoriteNameMaxWidth);
-        var nameWidth = ImGui.CalcTextSize(nameText).X;
-        var width = FavoriteChipPadding * 2f + FavoriteIconSize + 6f + nameWidth + 10f + FavoriteSwitchWidth;
+        // 条目固定宽度（8 个汉字宽的名称栏）；放不下时英文名显示为首字母缩写，其它省略截断。
+        var nameText = FavoriteDisplayName(p.Name);
+        var width = FavoriteChipWidth();
         const float height = FavoriteChipHeight;
         var size = new Vector2(width, height);
         var p0 = ImGui.GetCursorScreenPos();
@@ -549,7 +567,7 @@ internal sealed class MainWindow : Window
             }
 
             if (chipHovered)
-                ImGui.SetTooltip("按住拖动调整收藏夹顺序");
+                ImGui.SetTooltip(nameText != p.Name ? p.Name + "\n按住拖动调整收藏夹顺序" : "按住拖动调整收藏夹顺序");
             return;
         }
 
@@ -572,6 +590,10 @@ internal sealed class MainWindow : Window
                 ShowNotice(ex.Message);
             }
         }
+
+        // 名称被缩写或截断时，悬停名称区域显示完整名称（开关区域的提示由开关自己给出）。
+        if (nameText != p.Name && ImGui.IsMouseHoveringRect(p0, p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth - 2f, height)))
+            ImGui.SetTooltip(p.Name);
 
         // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响开关点击。
         ImGui.SetCursorScreenPos(p0);

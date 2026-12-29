@@ -33,6 +33,7 @@ internal static class Program
         TestImportNameConflicts();
         TestFavorites();
         TestFavoriteMove();
+        TestFavoriteNameDisplay();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_passed}，失败 {_failed}");
@@ -451,6 +452,23 @@ internal static class Program
             && cfg.Favorites.SequenceEqual(new[] { "D", "B", "C", "A" }));
         Check("收藏夹排序：相邻后移（D 拖到相邻的 B）得到 [B, D, C, A]", GroupPlanner.MoveFavorite(cfg, "D", "B") && cfg.Favorites.SequenceEqual(new[] { "B", "D", "C", "A" }));
         Check("收藏夹排序：相邻前移（A 拖到相邻的 C）得到 [B, D, A, C]", GroupPlanner.MoveFavorite(cfg, "A", "C") && cfg.Favorites.SequenceEqual(new[] { "B", "D", "A", "C" }));
+    }
+
+    private static void TestFavoriteNameDisplay()
+    {
+        Check("名称显示：固定宽度为 8 个汉字", FavoriteNameDisplay.MaxFullWidthCharacters == 8);
+        Check("名称显示：英文名识别", FavoriteNameDisplay.IsEnglishName("AutoRetainer") && FavoriteNameDisplay.IsEnglishName("auto retainer v2"));
+        Check("名称显示：中文/中英混合/空不算英文名",
+            !FavoriteNameDisplay.IsEnglishName("自动交易") && !FavoriteNameDisplay.IsEnglishName("Auto 交易")
+            && !FavoriteNameDisplay.IsEnglishName("") && !FavoriteNameDisplay.IsEnglishName(null));
+        Check("名称显示：驼峰单词取大写字母（AutoRetainer → AR）", FavoriteNameDisplay.AbbreviateEnglish("AutoRetainer") == "AR");
+        Check("名称显示：驼峰多段（SomethingLongName → SLN）", FavoriteNameDisplay.AbbreviateEnglish("SomethingLongName") == "SLN");
+        Check("名称显示：空格分词（Auto Retainer → AR）", FavoriteNameDisplay.AbbreviateEnglish("Auto Retainer") == "AR");
+        Check("名称显示：下划线分词+小写词（auto_retainer_plus → ARP）", FavoriteNameDisplay.AbbreviateEnglish("auto_retainer_plus") == "ARP");
+        Check("名称显示：连字符分词（vnavmesh-helper → VH）", FavoriteNameDisplay.AbbreviateEnglish("vnavmesh-helper") == "VH");
+        Check("名称显示：单个全小写单词退回首字母大写（vnavmesh → V）", FavoriteNameDisplay.AbbreviateEnglish("vnavmesh") == "V");
+        Check("名称显示：只有首字母大写且无 camel（Penumbra → P）", FavoriteNameDisplay.AbbreviateEnglish("Penumbra") == "P");
+        Check("名称显示：无字母数字时原样返回", FavoriteNameDisplay.AbbreviateEnglish("!!!") == "!!!");
     }
 
     private static bool CatchManualOff(Configuration cfg, string internalName)
