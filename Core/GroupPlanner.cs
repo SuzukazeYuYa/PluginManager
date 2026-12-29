@@ -369,6 +369,25 @@ public static class GroupPlanner
         return changes;
     }
 
+    // ==================== 收藏夹（全局唯一特殊合集：仅数据归属，不参与规则） ====================
+
+    public static bool IsFavorite(Configuration config, string internalName) =>
+        config.Favorites.Contains(internalName, StringComparer.Ordinal);
+
+    /// <summary>把插件加入收藏夹。只改归属数据、不产生运行时变更；已在收藏夹或名称为空时返回 false。</summary>
+    public static bool AddFavorite(Configuration config, string internalName)
+    {
+        if (string.IsNullOrWhiteSpace(internalName) || IsFavorite(config, internalName))
+            return false;
+
+        config.Favorites.Add(internalName);
+        return true;
+    }
+
+    /// <summary>把插件移出收藏夹。只改归属数据、不改变插件的开关状态。</summary>
+    public static bool RemoveFavorite(Configuration config, string internalName) =>
+        config.Favorites.Remove(internalName);
+
     // ==================== 从外部合集导入 ====================
 
     /// <summary>

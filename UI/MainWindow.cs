@@ -21,6 +21,14 @@ internal sealed class MainWindow : Window
     private const float SwitchHeight = 22f;
     private const float PluginActionsWidth = 140f;
 
+    // 首页收藏夹条目尺寸
+    private const float FavoriteIconSize = 22f;
+    private const float FavoriteSwitchWidth = 36f;
+    private const float FavoriteSwitchHeight = 18f;
+    private const float FavoriteChipHeight = 32f;
+    private const float FavoriteChipPadding = 8f;
+    private const float FavoriteNameMaxWidth = 160f;
+
     private static readonly Vector4 Accent = new(0.55f, 0.75f, 1.00f, 1f);
     private static readonly Vector4 Green = new(0.45f, 0.85f, 0.55f, 1f);
     private static readonly Vector4 Yellow = new(0.95f, 0.78f, 0.40f, 1f);
@@ -29,6 +37,7 @@ internal sealed class MainWindow : Window
     private static readonly Vector4 Dim = new(0.45f, 0.47f, 0.52f, 1f);
     private static readonly Vector4 Gold = new(0.95f, 0.80f, 0.45f, 1f);
     private static readonly Vector4 Teal = new(0.45f, 0.85f, 0.80f, 1f);
+    private static readonly Vector4 Favorite = new(0.98f, 0.66f, 0.74f, 1f);
 
     private static readonly Vector4 ButtonOn = new(0.15f, 0.38f, 0.30f, 1f);
     private static readonly Vector4 ButtonOnHovered = new(0.18f, 0.46f, 0.36f, 1f);
@@ -262,6 +271,37 @@ internal sealed class MainWindow : Window
         var persistentGroups = _config.Groups.Where(g => g.Type == GroupType.Persistent).ToList();
         var active = GroupPlanner.GetActiveExclusive(_config);
 
+        // ---- 收藏夹（全局唯一的特殊合集；没有已安装的收藏插件时整段不显示） ----
+        var favorites = new List<PluginEntry>();
+        foreach (var favoriteName in _config.Favorites)
+        {
+            var entry = FindEntry(favoriteName);
+            if (entry != null && !entry.IsSelf)
+                favorites.Add(entry);
+        }
+
+        if (favorites.Count > 0)
+        {
+            ImGui.TextColored(Favorite, "收藏夹");
+            ImGui.SameLine(0f, 10f);
+            ImGui.TextDisabled($"{favorites.Count} 个");
+            ImGui.Separator();
+
+            var favoriteLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+            var hasFavoritePrev = false;
+            foreach (var entry in favorites)
+            {
+                var itemWidth = FavoriteItemWidth(entry);
+                if (hasFavoritePrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + itemWidth <= favoriteLineRight)
+                    ImGui.SameLine(0f, QuickButtonSpacing);
+
+                DrawFavoriteItem(entry, busy);
+                hasFavoritePrev = true;
+            }
+
+            ImGui.Spacing();
+        }
+
         // ---- 情景模式 ----
         ImGui.TextColored(Accent, "情景模式");
         ImGui.SameLine(0f, 10f);
@@ -372,6 +412,82 @@ internal sealed class MainWindow : Window
         ImGui.PushStyleColor(ImGuiCol.Text, Dim);
         ImGui.TextWrapped("点击按钮即开启/关闭整个常驻集合：常驻集合开启期间其中插件一直保持开启；多个集合同持有一个插件时，需要全部关闭该插件才会关闭。");
         ImGui.PopStyleColor();
+    }
+
+    /// <summary>收藏夹条目宽度（图标 + 名称 + 图形开关 + 内边距），用于外层按可用宽度自动换行。</summary>
+    private static float FavoriteItemWidth(PluginEntry p) =>
+        FavoriteChipPadding * 2f + FavoriteIconSize + 6f + ImGui.CalcTextSize(FitText(p.Name, FavoriteNameMaxWidth)).X + 10f + FavoriteSwitchWidth;
+
+    /// <summary>
+    /// 首页收藏夹条目：图标 + 名称 + 图形化开关（用胶囊滑块的颜色与圆钮位置表示开关，不用文字）。
+    /// 点击滑块单独开关该插件：被已开启常驻集合/当前情景持有时锁定为开（压暗不可点，悬停提示持有者）；
+    /// 处于关闭状态时可直接开启；开启后若未被规则锁定也可再关闭。收藏夹本身不锁定任何插件，也不参与规则清扫。
+    /// </summary>
+    private void DrawFavoriteItem(PluginEntry p, bool busy)
+    {
+        var locked = GroupPlanner.IsLockedOn(_config, p.InternalName, out var holders);
+        var isOn = p.IsChecked;
+        var canToggle = !busy && !locked && !p.IsBusyState;
+
+        var nameText = FitText(p.Name, FavoriteNameMaxWidth);
+        var nameWidth = ImGui.CalcTextSize(nameText).X;
+        var width = FavoriteChipPadding * 2f + FavoriteIconSize + 6f + nameWidth + 10f + FavoriteSwitchWidth;
+        const float height = FavoriteChipHeight;
+        var p0 = ImGui.GetCursorScreenPos();
+        var drawList = ImGui.GetWindowDrawList();
+
+        // 圆角底板：开启时偏主题蓝，关闭时近透明浅色。
+        var bg = isOn ? new Vector4(0.20f, 0.31f, 0.48f, 0.95f) : new Vector4(1f, 1f, 1f, 0.06f);
+        drawList.AddRectFilled(p0, p0 + new Vector2(width, height), ImGui.GetColorU32(bg), 6f);
+        drawList.AddRect(p0, p0 + new Vector2(width, height), ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 6f);
+
+        // 图标
+        var iconMin = p0 + new Vector2(FavoriteChipPadding, MathF.Round((height - FavoriteIconSize) * 0.5f));
+        var texture = _controller.GetIcon(p) ?? _controller.DefaultIcon;
+        if (texture != null)
+        {
+            var alpha = isOn ? 1f : 0.55f;
+            drawList.AddImageRounded(texture.Handle, iconMin, iconMin + new Vector2(FavoriteIconSize, FavoriteIconSize),
+                Vector2.Zero, Vector2.One, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, alpha)), 4f);
+        }
+        else
+        {
+            drawList.AddRectFilled(iconMin, iconMin + new Vector2(FavoriteIconSize, FavoriteIconSize),
+                ImGui.GetColorU32(new Vector4(0.20f, 0.24f, 0.32f, isOn ? 1f : 0.7f)), 4f);
+            var initial = string.IsNullOrWhiteSpace(p.Name) ? "?" : p.Name.Substring(0, 1).ToUpperInvariant();
+            var initialSize = ImGui.CalcTextSize(initial);
+            drawList.AddText(iconMin + new Vector2(MathF.Round((FavoriteIconSize - initialSize.X) * 0.5f), MathF.Round((FavoriteIconSize - initialSize.Y) * 0.5f)),
+                ImGui.GetColorU32(new Vector4(0.85f, 0.90f, 1f, isOn ? 1f : 0.7f)), initial);
+        }
+
+        // 名称
+        var namePos = p0 + new Vector2(FavoriteChipPadding + FavoriteIconSize + 6f, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
+        drawList.AddText(namePos, ImGui.GetColorU32(isOn ? new Vector4(0.96f, 0.97f, 1f, 1f) : new Vector4(0.74f, 0.78f, 0.86f, 1f)), nameText);
+
+        // 图形化开关（唯一可点击区域，状态完全用颜色与圆钮位置表达）
+        var switchPos = p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth, MathF.Round((height - FavoriteSwitchHeight) * 0.5f));
+        ImGui.SetCursorScreenPos(switchPos);
+        var clicked = DrawToggleSwitch($"##pmFavToggle_{p.InternalName}", isOn, canToggle, out var hovered, FavoriteSwitchWidth, FavoriteSwitchHeight);
+        if (hovered)
+            ImGui.SetTooltip(BuildToggleTooltip(p, busy, locked, holders));
+        if (clicked)
+        {
+            var target = !isOn;
+            try
+            {
+                var changes = GroupPlanner.ManualToggle(_config, p.InternalName, target);
+                if (!_controller.TryApply(target ? $"开启收藏插件「{p.Name}」" : $"关闭收藏插件「{p.Name}」", changes, announceInChat: false))
+                    ShowNotice("上一项操作还在执行，请稍候");
+            }
+            catch (Exception ex)
+            {
+                ShowNotice(ex.Message);
+            }
+        }
+
+        // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响开关点击。
+        ImGui.SetCursorScreenPos(p0);
+        ImGui.Dummy(new Vector2(width, height));
     }
 
     // ==================== 插件列表页 ====================
@@ -618,10 +734,10 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>胶囊形开关（轨道 + 白色圆钮）：开启时圆钮在右、蓝色轨道；关闭时圆钮在左、灰色轨道。</summary>
-    private static bool DrawToggleSwitch(string id, bool value, bool enabled, out bool hovered)
+    private static bool DrawToggleSwitch(string id, bool value, bool enabled, out bool hovered, float width = SwitchWidth, float height = SwitchHeight)
     {
         var min = ImGui.GetCursorScreenPos();
-        var size = new Vector2(SwitchWidth, SwitchHeight);
+        var size = new Vector2(width, height);
         var max = min + size;
 
         ImGui.InvisibleButton(id, size);
@@ -629,7 +745,9 @@ internal sealed class MainWindow : Window
         var clicked = enabled && ImGui.IsItemClicked();
 
         var drawList = ImGui.GetWindowDrawList();
-        var radius = SwitchHeight * 0.5f;
+        var radius = height * 0.5f;
+        var knobInset = 3f * (height / SwitchHeight);
+        var borderThickness = 1.2f * (height / SwitchHeight);
 
         if (!enabled)
         {
@@ -637,7 +755,7 @@ internal sealed class MainWindow : Window
             var trackDisabled = value ? new Vector4(0.34f, 0.46f, 0.66f, 0.55f) : new Vector4(0.32f, 0.34f, 0.38f, 0.55f);
             drawList.AddRectFilled(min, max, ImGui.GetColorU32(trackDisabled), radius);
             var knobDisabled = new Vector2(value ? max.X - radius : min.X + radius, min.Y + radius);
-            drawList.AddCircleFilled(knobDisabled, radius - 3f, ImGui.GetColorU32(new Vector4(0.86f, 0.87f, 0.90f, 0.65f)), 20);
+            drawList.AddCircleFilled(knobDisabled, radius - knobInset, ImGui.GetColorU32(new Vector4(0.86f, 0.87f, 0.90f, 0.65f)), 20);
             return false;
         }
 
@@ -649,10 +767,10 @@ internal sealed class MainWindow : Window
 
         drawList.AddRectFilled(min, max, ImGui.GetColorU32(track), radius);
         // 很淡的内描边，让开关与深色背景分开。
-        drawList.AddRect(min, max, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), radius, 1.2f);
+        drawList.AddRect(min, max, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), radius, borderThickness);
 
         var knobCenter = new Vector2(value ? max.X - radius : min.X + radius, min.Y + radius);
-        drawList.AddCircleFilled(knobCenter, radius - 3f, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 1f)), 20);
+        drawList.AddCircleFilled(knobCenter, radius - knobInset, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 1f)), 20);
         return clicked;
     }
 
@@ -740,13 +858,13 @@ internal sealed class MainWindow : Window
             return;
 
         ImGui.TextColored(Accent, FitText(p.Name, 300f));
-        ImGui.TextDisabled("勾选即加入集合，取消即移出");
+        ImGui.TextDisabled("勾选即加入对应合集，取消即移出");
         ImGui.Separator();
 
         if (_config.Groups.Count == 0)
         {
-            ImGui.TextDisabled("还没有任何集合。");
-            ImGui.TextDisabled("请先到「常驻集合」或「情景模式」页新建集合。");
+            ImGui.TextDisabled("还没有常驻集合 / 情景模式。");
+            ImGui.TextDisabled("可在「常驻集合」或「情景模式」页新建。");
         }
         else
         {
@@ -755,7 +873,31 @@ internal sealed class MainWindow : Window
             DrawMembershipSection(p, busy, GroupType.Exclusive, "情景模式");
         }
 
+        ImGui.Separator();
+        DrawFavoriteSection(p, busy);
+
         ImGui.EndPopup();
+    }
+
+    /// <summary>合集管理弹窗里的「收藏夹」区：全局唯一、只是归属标记，不影响集合规则与运行状态。</summary>
+    private void DrawFavoriteSection(PluginEntry p, bool busy)
+    {
+        ImGui.TextColored(Favorite, "收藏夹");
+        var isFavorite = GroupPlanner.IsFavorite(_config, p.InternalName);
+
+        ImGui.BeginDisabled(busy);
+        if (ImGui.Checkbox($"加入收藏夹##pmFavorite_{p.InternalName}", ref isFavorite))
+        {
+            if (isFavorite)
+                GroupPlanner.AddFavorite(_config, p.InternalName);
+            else
+                GroupPlanner.RemoveFavorite(_config, p.InternalName);
+            _config.Save();
+        }
+        ImGui.EndDisabled();
+
+        ImGui.SameLine(0f, 10f);
+        ImGui.TextDisabled("显示在快捷操作页，可随时开关");
     }
 
     private void DrawMembershipSection(PluginEntry p, bool busy, GroupType kind, string title)

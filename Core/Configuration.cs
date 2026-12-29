@@ -19,6 +19,12 @@ public sealed partial class Configuration
     public string? ActiveExclusiveId { get; set; }
 
     /// <summary>
+    /// 收藏夹：全局唯一的特殊合集，只用于把常用插件单独列在首页快捷开关，不参与任何集合规则
+    /// （不持有插件开启、不受切换清扫影响；成员归属可随时通过「合集管理」增删）。
+    /// </summary>
+    public List<string> Favorites { get; set; } = new();
+
+    /// <summary>
     /// 修正从磁盘读入的配置，保证后续逻辑依赖的不变量：Id 非空且唯一、名称非空、成员无空项且不重复、
     /// 互斥集合不带 Enabled、ActiveExclusiveId 必须指向存在的互斥集合。
     /// </summary>
@@ -55,5 +61,11 @@ public sealed partial class Configuration
         {
             ActiveExclusiveId = null;
         }
+
+        Favorites ??= new List<string>();
+        Favorites = Favorites
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 }

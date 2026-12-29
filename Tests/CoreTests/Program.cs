@@ -31,6 +31,7 @@ internal static class Program
         TestSwitchToSameExclusiveIsNoOpForMembers();
         TestImportFromCollections();
         TestImportNameConflicts();
+        TestFavorites();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_passed}，失败 {_failed}");
@@ -390,6 +391,62 @@ internal static class Program
         Check("导入：生成名称全部合法且互不相同",
             created.Select(g => g.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3
             && created.All(g => GroupPlanner.ValidateGroupName(cfg, g.Name, g.Id) == null));
+    }
+
+    private static void TestFavorites()
+    {
+        var cfg = new Configuration();
+
+        Check("收藏夹：加入成功", GroupPlanner.AddFavorite(cfg, "F"));
+        Check("收藏夹：重复加入返回 false 且不重复", !GroupPlanner.AddFavorite(cfg, "F") && cfg.Favorites.Count == 1);
+        Check("收藏夹：空白名称不加入", !GroupPlanner.AddFavorite(cfg, "  ") && !GroupPlanner.AddFavorite(cfg, ""));
+        Check("收藏夹：查询归属", GroupPlanner.IsFavorite(cfg, "F") && !GroupPlanner.IsFavorite(cfg, "G"));
+
+        // 收藏夹不参与集合规则：不算“已分组”、不锁定、不进入重新应用与切换清扫。
+        var x = Exclusive(cfg, "情景A", "A");
+        var y = Exclusive(cfg, "情景B", "B");
+        Check("收藏夹：不算已分组、不锁定、不被规则要求开启",
+            !GroupPlanner.IsManaged(cfg, "F") && !GroupPlanner.IsLockedOn(cfg, "F", out _) && !GroupPlanner.IsWantedByGroups(cfg, "F"));
+        // 此时仅 A、B 是集合成员（未激活情景 → 目标关闭）；仅收藏的 F 不应出现在变更里。
+        ExpectChanges("收藏夹：重新应用不包含仅收藏的插件（仅集合成员 -A -B）", GroupPlanner.Reapply(cfg), "-A", "-B");
+        GroupPlanner.SwitchExclusive(cfg, x.Id);
+        ExpectChanges("收藏夹：切换情景不触碰仅收藏的插件", GroupPlanner.SwitchExclusive(cfg, y.Id), "-A", "+B");
+        Check("收藏夹：移出返回 true，再移出返回 false", GroupPlanner.RemoveFavorite(cfg, "F") && !GroupPlanner.RemoveFavorite(cfg, "F") && cfg.Favorites.Count == 0);
+
+        // 收藏插件与常驻/情景的关系：被已开启常驻或当前情景持有时禁止关闭；解除持有后可自由开关（收藏夹本身不锁）。
+        GroupPlanner.AddFavorite(cfg, "A");
+        Check("收藏夹：仅收藏（未分组）可手动关闭", GroupPlanner.CanManuallyDisable(cfg, "A", out _));
+        var p = Persistent(cfg, "常驻", "A");
+        GroupPlanner.EnablePersistent(cfg, p.Id);
+        Check("收藏夹：同时被已开启常驻持有时禁止关闭并给出原因",
+            !GroupPlanner.CanManuallyDisable(cfg, "A", out var reasonFav) && reasonFav.Contains("常驻集合「常驻」"));
+        Check("收藏夹：被常驻持有后手动关闭被拒绝", CatchManualOff(cfg, "A"));
+        var stillLockedAfterPersistentOff = GroupPlanner.DisablePersistent(cfg, p.Id);
+        Check("收藏夹：关闭常驻后再无规则持有（但当前情景 Y 不含 A）", !GroupPlanner.IsLockedOn(cfg, "A", out _));
+        ExpectChanges("收藏夹：关闭常驻只按规则关闭成员", stillLockedAfterPersistentOff, "-A");
+        ExpectChanges("收藏夹：解除锁定后允许自由开启", GroupPlanner.ManualToggle(cfg, "A", true), "+A");
+        Check("收藏夹：解除锁定后允许再关闭", GroupPlanner.CanManuallyDisable(cfg, "A", out _));
+
+        // Normalize 清理脏数据
+        var dirty = new Configuration { Favorites = null! };
+        dirty.Normalize();
+        Check("Normalize：Favorites 为 null 时补齐空列表", dirty.Favorites != null && dirty.Favorites.Count == 0);
+        dirty.Favorites = new List<string> { "A", "A", " ", "B" };
+        dirty.Normalize();
+        Check("Normalize：Favorites 去重去空", dirty.Favorites.SequenceEqual(new[] { "A", "B" }));
+    }
+
+    private static bool CatchManualOff(Configuration cfg, string internalName)
+    {
+        try
+        {
+            GroupPlanner.ManualToggle(cfg, internalName, false);
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
     }
 
     // ==================== 辅助 ====================
