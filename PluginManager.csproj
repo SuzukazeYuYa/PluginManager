@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>PluginManager</AssemblyName>
+    <RootNamespace>PluginManager</RootNamespace>
+    <Version>1.0.0.0</Version>
+    <Copyright>MuAi</Copyright>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <DebugType>none</DebugType>
+    <NoWarn>CS1591</NoWarn>
+  </PropertyGroup>
+
+  <!-- 本机国服卫月（API 15）运行时目录，可用 -p:DalamudLibPath=... 覆盖 -->
+  <PropertyGroup>
+    <DalamudLibPath Condition="'$(DalamudLibPath)' == ''">$(APPDATA)\XIVLauncherCN\addon\Hooks\dev</DalamudLibPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 单元测试工程独立编译，不参与插件本体 -->
+    <Compile Remove="Tests\**\*.cs" />
+    <None Include="PluginManager.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 列表图标：开发/本地插件读取 <dll 目录>\images\icon.png；IconUrl 源图只保留仓库 docs\icon.png 一份（512×512 正方形） -->
+    <None Include="docs\icon.png" Link="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Dalamud">
+      <HintPath>$(DalamudLibPath)\Dalamud.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Dalamud.Bindings.ImGui">
+      <HintPath>$(DalamudLibPath)\Dalamud.Bindings.ImGui.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,151 @@
+# 开发文档
+
+## 1. 目标与边界
+
+一个独立 Dalamud 插件，用来管理「其他插件」的开启/关闭与分组：
+
+- 扫描已安装插件（来自 Dalamud `PluginManager.InstalledPlugins`，含开发插件，是 Dalamud 认为已安装的权威集合）。
+- 单独的开关，状态持久化（与 Dalamud 插件安装器里勾选开关等效）。
+- 集合分组：常驻类型、互斥类型（情景模式），规则见 `README.md` 与 `Core\GroupPlanner.cs`。
+
+不做：安装、卸载、更新、仓库管理。
+
+## 2. 运行时调研（2026-12-30，针对本机国服运行时）
+
+运行时位置：`%APPDATA%\XIVLauncherCN\addon\Hooks\26-12-29-01\Dalamud.dll`（与 `Hooks\dev\Dalamud.dll` 相同，Dalamud 10.0.1，API Level 15）。
+源码快照 `D:\Projects\Dalamud\Dalamud` 是 2026-03 的上游代码，**与当前运行时内部实现已有差异**，因此以实际程序集为准：用 `ilspycmd -t <类型> <Dalamud.dll>` 反编译核对。
+
+### 2.1 公开 API 不够用
+
+- `IDalamudPluginInterface.InstalledPlugins`（`IExposedPlugin`）只读：有 `IsLoaded`、`Manifest` 等，但没有 `WorkingPluginId`、`PluginState`、持久化开关状态，也没有开启/关闭方法。
+- 没有公开的插件开关/合集接口；只有聊天命令 `/xlenableplugin`、`/xldisableplugin`、`/xlenablecollection` 等。
+
+### 2.2 当前运行时的实际模型（反编译结论）
+
+- `Dalamud.Plugin.Internal.Profiles.ProfileManager`
+  - `pluginStatesStore`（即配置里的 `DefaultProfile`）是**唯一的插件开关状态存储**：每个插件一条 `{InternalName, WorkingPluginId, IsEnabled}`。
+  - `SavedProfiles` 是用户自定义「合集」，只是一组插件条目；启动时 `LoadProfilesFromConfigInitially` 会把它们归一化进状态存储并清掉合集自身的启用态。
+  - `GetWantStateFast(Guid) : bool` —— 读取插件在状态存储中的开关。
+  - `SetPluginEnabledStateAsync(Guid, string?, bool enabled, bool apply = false) : Task` —— 写入状态并 `QueueSave`；`apply=true` 时再调 `PluginManager.ApplyPluginRunningStateAsync`。
+  - `ApplyProfileAsync(Profile, bool exclusive, string reason)` / `DeactivateProfileAsync(Profile, string reason)` —— 原生合集的应用/停用，会**重写**状态存储（exclusive 时把其他插件全部置 false）。
+- `Dalamud.Plugin.Internal.PluginManager`
+  - `IEnumerable<LocalPlugin> InstalledPlugins { get; }` —— 加锁返回列表副本，跨线程读取安全。
+  - `Task<bool> ApplyPluginRunningStateAsync(LocalPlugin plugin, bool enable, PluginLoadReason reason, OperationHandle? handle = null, Guid? batchId = null, CancellationToken cancellationToken = default)` —— 真正的加载/卸载入口；由 `PluginOperationTracker` 保证同一插件不会并发操作，被他处占用时返回 `false`。
+  - `apply=true` 的 `SetPluginEnabledStateAsync` 直接调用它，但**忽略返回值**，所以正式命令不用它来加载/卸载。
+- `LocalPlugin`（`LocalDevPlugin` 继承它）成员：
+  `EffectiveWorkingPluginId`、`InternalName`、`Name`、`IsLoaded`、`State`（`PluginState`）、`EffectiveVersion`、`IsDev`、`IsOutdated`、`IsBanned`、`IsOrphaned`、`IsDecommissioned`、`IsTesting`、`ApplicableForAutomaticLoads`、`Manifest`（`ILocalPluginManifest : IPluginManifest`）。
+- 内部服务获取方式：`Dalamud.Service<T>.Get()`（`internal static class Service<T>`，泛型方法 `public static T Get()`）。反射路径：`typeof(IDalamudPluginInterface).Assembly.GetType("Dalamud.Service`1").MakeGenericType(服务类型).GetMethod("Get").Invoke(null, null)`。
+
+### 2.2.1 插件图标（可选增强）
+
+- `Dalamud.Interface.Internal.Windows.PluginImageCache`（`[ServiceManager.EarlyLoadedService]`，可用 `Service<PluginImageCache>.Get()` 取得）：
+  - `bool TryGetIcon(LocalPlugin? plugin, IPluginManifest manifest, out IDalamudTextureWrap? iconTexture, out DateTime? loadedSince)` —— 首次调用会在后台下载清单 `IconUrl` 指向的图标（开发插件读 DLL 同目录下的 `images`），就绪前返回 null；与原生插件安装器共用同一份缓存与 LRU。
+  - `IDalamudTextureWrap DefaultIcon { get; }` —— 原生默认图标。
+- 反射时注意有两个同名 `TryGetIcon` 重载，按「参数 4 个且第一个参数类型为 LocalPlugin」挑选。
+- `DalamudBridge` 对图标做了 1.5 秒冷却（`_iconRetryAfter`，无图标来源的插件记为不再重试），避免每帧对无图标插件重复触发下载任务；图标解析/调用失败只降级为「首字占位块」，不影响开关与分组功能。
+
+### 2.2.2 卫月原生「合集」（「从插件合集导入」功能）
+
+- `ProfileManager.Profiles` → `IReadOnlyList<Profile>`（内部类型，反射读取；读取器在 `DalamudBridge.ReadNativeCollections`，不可用时只禁用导入并在弹窗里说明原因）。
+- `Profile.Name : string`、`Profile.Plugins : IEnumerable<ProfilePluginEntry>`；`ProfilePluginEntry.InternalName : string`、`IsEnabled : bool`。
+- 导入只取 `IsEnabled == true` 的条目，按内部名去重；再由 `GroupPlanner.ImportFromCollections` 过滤掉未安装插件（管理器自身也会被调用方从已安装集合中排除）。原生合集是“应用后才改变插件开关”的预设，导入只搬运清单数据，不会触发原生 `ApplyProfileAsync`。
+
+### 2.3 官方 `/xlenableplugin`、`/xldisableplugin` 的做法（`PluginManagementCommandHandler`）
+
+- 开启：`previousWant = GetWantStateFast(id)` → `SetPluginEnabledStateAsync(id, internalName, true, apply:false)` → `ApplyPluginRunningStateAsync(plugin, true, PluginLoadReason.Installer)`；若返回 `false`（忙碌）且此前并未开启，则把状态回滚为 `false`。
+- 关闭：先 `ApplyPluginRunningStateAsync(plugin, false, ...)`；返回 `true` 才 `SetPluginEnabledStateAsync(id, internalName, false, apply:false)`。
+- 处于 `LoadError / UnloadError` 的插件拒绝操作；`Loading / Unloading` 时延后重试。
+
+`Runtime\DalamudBridge.cs` 完整复刻了这套流程，并补充：未运行时的目标状态也会写入状态存储（例如插件未安装/上次加载失败时，开启只记录开启态；关闭只清掉开启态），保证分组规则与重启后的加载意图一致。
+
+## 3. 源码结构
+
+```
+PluginManager.csproj        插件本体（Microsoft.NET.Sdk，直接引用运行时 Dalamud.dll / Dalamud.Bindings.ImGui.dll，Private=false）
+PluginManager.json          插件清单（InternalName=PluginManager，API 15）
+Plugin.cs                   IDalamudPlugin 入口：命令 /pmgr、窗口注册
+Configuration.cs            Core.Configuration 的 Dalamud 对接部分（IPluginConfiguration + Save）
+Core\                       纯逻辑，不引用 Dalamud，测试工程直接编译这部分
+  GroupType.cs              常驻 / 互斥
+  PluginGroup.cs            集合数据（Id、Name、Type、Enabled、Plugins=InternalName 列表）
+  Configuration.cs          配置数据 + Normalize() 修正脏数据
+  PluginChange.cs           规划结果（InternalName, Enable, Reason）
+  ImportSource.cs           导入来源模型（原合集名 + 其中已启用插件的内部名）
+  GroupPlanner.cs           全部分组规则（查询 / 增删改 / 开关 / 切换 / 移出 / 删除 / 重新应用 / 从合集导入）
+Runtime\                    与 Dalamud 对接
+  PluginEntry.cs            插件快照（含 Manifest、SourcePlugin 供取图标）+ 运行状态枚举 + ApplyResult
+  DalamudBridge.cs          反射解析内部服务与成员、扫描、幂等应用单条 PluginChange、图标查询
+  PluginManagerController.cs 快照缓存、配置保存、后台串行执行队列、操作日志、聊天摘要、图标入口
+UI\MainWindow.cs            ImGui 窗口：顶部标题/统计行 + 页签区（无底部状态栏）；快捷操作 / 插件列表（冻结表头、「插件 / 状态」两列可拖动列宽；原生风格条目：图标+名称/版本/来源+作者/简介，右侧靠右的滑块开关+合集管理弹窗）/ 常驻集合 / 情景模式（顶部工具条 + 紧凑列表行：名称高亮 | 插件数 | 行内开关按钮）
+Tests\CoreTests\            GroupPlanner 控制台单元测试（75 个断言）
+```
+
+## 4. 线程与数据流
+
+1. UI 线程（`MainWindow`）：点击按钮 → 调用 `GroupPlanner.Xxx(config, ...)` **同步修改配置并拿到 `List<PluginChange>`** → `controller.TryApply(title, changes, announce)`：保存配置、置忙、`Task.Run` 后台执行。
+2. 后台线程：按列表顺序 `await bridge.ApplyChangeAsync(change)`；每条结果写 `IPluginLog`；结束后 `Refresh()` 重新扫描快照、发聊天摘要、清忙标记（界面不再有底部状态栏，忙时顶部显示「处理中…」）。
+3. 界面每帧只读 `controller.Plugins`（整表替换的不可变快照）与 `config`（只由 UI 线程改），不会和后台线程争用；忙碌期间所有会改配置/触发操作的控件禁用。
+4. 窗口打开时每 1 秒自动重扫一次快照，保证外部（Dalamud 安装器、其他插件）改动后状态及时刷新。
+
+幂等性：`ApplyChangeAsync` 对“已加载要继续开启”“已关闭要继续关闭”只补记状态或什么都不做，不重复加载/卸载，因此规划器可以放心输出全量目标状态。
+
+## 5. 规则设计与决策
+
+核心不变量：`由分组保持开启 = 已开启常驻集合成员 ∪ 当前激活互斥集合成员`；未分组插件不受约束。
+
+- **常驻关闭**：只关闭不再被其他已开启常驻集合/当前情景持有的成员。→ 满足“多个集合引用同一插件必须全关才关闭”。
+- **切换情景到 B**：
+  1. 遍历**所有其他互斥集合**（不仅是原先激活的那个），其成员若不在 B、也不在已开启常驻集合 → 关闭；
+  2. B 中不在原激活情景里的成员 → 开启（若已由常驻保持则跳过）；
+  3. B ∩ 原激活情景 → **完全不生成变更**（不动）。
+  
+  第 1 步顺带清理了“未激活情景的插件被手动打开”的残留，符合“切换时全部关闭其他互斥集合中的插件”的字面语义；常驻集合成员因第 1 步的排除条件永不被关。
+- **加入/移出成员即时生效**：加入正持有该插件的集合立即开启；从正持有它的集合移出且没有其他集合接管则立即关闭——避免“插件看起来还在集合里时才受控、移出后状态悬空”。
+- **新建集合默认 off**：装配成员阶段不改变任何运行状态。
+- **手动开关**：`IsLockedOn` 为真（已开启常驻集合或当前激活情景持有）禁止关闭，`GroupPlanner.CanManuallyDisable` 给出持有者文案；其余允许，下一次集合操作或「重新应用分组规则」校正。
+- **删除集合**：等价于先关闭/停用（受同样的常驻/交集保护），再移除数据。
+- **从插件合集导入**（`ImportFromCollections`）：纯数据导入、不产生运行时变更；只保留已启用且已安装的成员；新集合默认 off；重名/超长按 ` (2)`、` (3)`… 生成合法且 ≤24 字符的唯一名称；空成员来源跳过并给出原因（`ImportOutcome`）。导入后立即保存配置并写入 Dalamud 日志与聊天栏摘要。
+- **排版与布局**：
+  - 底部状态栏（“就绪”行）与「操作记录」已整体移除：窗口 = 顶部标题/统计行 + `##pmTabArea` 子窗口（高度取剩余全部高度，WindowPadding 置 0）。操作进行中改在顶部统计行右侧显示黄色「处理中…」；操作结果/错误提示由 `ShowNotice` 统一 `Notify` 到聊天栏并写 `IPluginLog`（`AppendLog` 不再保留内存历史）。
+  - 集合页顶部工具条（`DrawGroupToolbar`）放「+ 新建… / 重新应用分组规则 / 从插件合集导入」；点新建后 `DrawCreateGroupForm` 在工具条下方展开输入框，不再放进列表；情景模式页右侧显示「当前情景：名称」（截断 + 悬停全文），顶部不再有切换按钮区。
+  - 集合列表（`DrawGroupList`）为紧凑三栏行：名称（`Selectable` 整行可选 + 高亮激活/已开启名称）| 插件数（右对齐独立一栏）| 行内操作按钮（右对齐「开启/关闭」或「启用/关闭」）。行内按钮在 `Selectable(AllowItemOverlap)` 之后绘制，点击优先命中按钮；列表顶部有「名称 / 插件数」列头。
+  - 顶部统计、工具条当前情景名称等长文本按可用宽度 `FitText` 截断（悬停看全文）；快捷操作页底部提示按 `CalcTextSize(..., wrapWidth).Y` 预留换行高度；成员区说明为独立换行段落。
+  - 插件列表表头用 `TableSetupScrollFreeze(0, 1)` 冻结，只有插件行滚动；表带 `Resizable` 可拖动调整「插件 / 状态」列宽（去掉 `NoSavedSettings`，会话内保持）；快捷操作页常驻集合表同样冻结表头。
+
+## 6. 测试
+
+`Tests\CoreTests\Program.cs` 为纯控制台断言（无第三方框架），覆盖：
+常驻开关与共享保护；未开启常驻不构成保护；情景切换基本/交集不动/常驻保护/清扫未激活互斥集合；关闭情景；从无常驻激活；加入/移出成员；已由他组持有的加入；删除各类集合；手动开关锁定；重新应用；集合名校验与 `Normalize()` 脏数据修正；重复切换同一情景无变更；从合集导入（过滤未安装、默认 off、空/全未安装来源跳过并说明、重名与超长名称生成合法唯一名）。
+
+```
+dotnet run --project Tests\CoreTests -c Release
+```
+
+## 7. 实机验证清单（尚未由开发者执行）
+
+本机没有可驱动的游戏/卫月会话给插件做实跑（DalamudMCP 仅做只读查询），以下需进游戏确认：
+
+1. `/xlplugins` 开发插件添加 `F:\FF14\XIVLauncherTestPlugin\PluginManager\PluginManager.dll`（或安装到 `installedPlugins\PluginManager\1.0.0.0\`）并启用；`/pmgr` 打开窗口：页签顺序为 快捷操作 / 插件列表 / 常驻集合 / 情景模式（标题里不再带“（互斥）”）；右上角已安装/已开启/运行中数量正常。
+2. 插件列表：表头为「插件 / 状态」两列，向下滚动插件行时表头保持固定不动；鼠标悬停表头列分隔线可拖动调整两列宽度（插件列最窄时信息截断，状态列最窄时标签被裁剪），松手后宽度在当前会话内保持；管理器自身（PluginManager）不显示在列表中，顶部「已安装」数量比原生插件总数少 1；每条显示图标（多数插件应有真实图标；无图标来源的显示首字占位块）、第一行 名称+版本+来源地址、第二行 作者+简介首行；「插件」列最右侧靠右对齐胶囊滑块开关与「合集管理」按钮（两者在同一行、垂直居中于条目）；滑块开启为蓝轨圆钮在右、关闭为灰轨圆钮在左，被集合锁定时压暗且悬停提示原因；点击未锁定插件的滑块 → 滑块到位即表示开启，状态列**不显示“运行中”**（只显示集合标签或“未分组”，以及未运行/加载失败/API 过时等异常文字）；再点关闭后状态列同样不出现“已关闭/已开启”字样；搜索简介关键字能命中；筛选各档正常；重载 Dalamud 后开关保持。
+3. 合集管理：在插件列表点某插件的「合集管理」，弹窗分组列出全部常驻集合/情景模式；勾选加入、取消移出；计数与插件行「状态」列里的集合标签同步刷新；对已开启集合勾选 → 插件被开启，取消 → 关闭；常驻集合详情页成员列表同步增删且不再有“添加插件”列表。
+4. 快捷操作：在常驻集合行点「开启 / 关闭」→ 状态与成员插件随之变化；情景模式按钮点击即切换并高亮为“当前 · 名称”；「关闭当前情景」可用/置灰正确。
+4.1 集合页（常驻集合 / 情景模式）：顶部工具条依次为「+ 新建… / 重新应用分组规则 / 从插件合集导入」，不在左侧列表内部；点「+ 新建…」后输入框在工具条下方展开，创建后新集合出现在列表中并选中；情景模式页顶部没有一排切换按钮，只有工具条右侧的「当前情景：名称」；列表列头为 名称 / 插件数，每行右侧有操作按钮（情景模式：未激活显示「启用」、激活的显示「关闭」；常驻：开启/关闭），点击即可切换；激活的情景名称显示青色高亮、已开启的常驻名称显示金色高亮，没有“已激活/未激活/已开启/已关闭”文字；点击行内按钮不会误触发行选中；窗口底部不再有“就绪”状态行。
+5. 共享保护：两个常驻集合都含插件 X → 关掉其中一个，X 仍运行；关掉另一个，X 关闭。
+6. 情景模式：建 A{BossMod, RotationSolver, vnavmesh}、B{AutoHook, vnavmesh}，激活 A → 三者开启；切到 B → BossMod/RotationSolver 关闭，vnavmesh 不断线不重载（不动），AutoHook 开启；关闭当前情景 → AutoHook/vnavmesh 关闭（若 vnavmesh 在已开启常驻集合中则保持开启）。
+7. 常驻与情景重叠：常驻集合含 vnavmesh 并开启，切到任何情景 vnavmesh 不会被关闭，插件行状态下方显示“由集合保持”且勾选框锁定提示两者。
+8. 失败场景：在插件运行中手动去 Dalamud 安装器禁用某插件后点「重新应用分组规则」→ 应被重新开启；对 API 过时插件开启 → 日志提示失败且不卡死其他插件。
+9. 窗口尺寸 1120×740 及缩小到 940×620 时各页排版不重叠、不溢出；窗口底部没有任何状态栏/“就绪”行；插件列表滚到底部时最后一行完整可见且紧贴窗口底部不溢出；操作进行中顶部统计行右侧出现黄色「处理中…」、完成后消失；「合集管理」弹窗位置随插件行正常弹出且可连续勾选多个集合；快捷操作页底部提示完整可见、不被常驻集合表格压住。
+10. 从插件合集导入：在「常驻集合」或「情景模式」页点顶部工具条的「从插件合集导入」→ 弹窗列出原生合集（名称/启用数/已安装数）→ 切换「导入为」单选 → 全选可导入 / 清空 / 多选 → 导入所选：新建对应类型且未开启的集合、成员与原生合集启用项一致（未安装被忽略并记日志）、重名追加 (2)、聊天栏出现导入摘要、操作明细写入 `/xllog`；再次打开弹窗列表应即时反映当前原生合集；若原生没有合集时显示空提示。
+
+## 8. Dalamud 更新后的排查
+
+若窗口提示“无法连接 Dalamud 内部插件管理服务”，先看插件日志里的缺失成员名，再对照新 DLL 核对：
+
+```powershell
+$dll = "$env:APPDATA\XIVLauncherCN\addon\Hooks\dev\Dalamud.dll"
+ilspycmd -t Dalamud.Plugin.Internal.PluginManager $dll | Select-String "ApplyPluginRunningStateAsync|InstalledPlugins"
+ilspycmd -t Dalamud.Plugin.Internal.Profiles.ProfileManager $dll | Select-String "SetPluginEnabledStateAsync|GetWantStateFast"
+ilspycmd -t Dalamud.Plugin.Internal.Types.LocalPlugin $dll | Select-String "public .* (EffectiveWorkingPluginId|IsLoaded|State|EffectiveVersion|IsDev|ApplicableForAutomaticLoads|Manifest)"
+```
+
+同时更新 `PluginManager.csproj` 的引用目录 / `PluginManager.json` 的 `DalamudApiLevel`，并重建。

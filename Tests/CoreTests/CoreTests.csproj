@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>CoreTests</AssemblyName>
+    <RootNamespace>PluginManager.CoreTests</RootNamespace>
+  </PropertyGroup>
+
+  <!-- 只编译 Core 目录下的纯逻辑源码（不含与 Dalamud 对接的 Configuration 接口实现）。 -->
+  <ItemGroup>
+    <Compile Include="..\..\Core\**\*.cs" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
