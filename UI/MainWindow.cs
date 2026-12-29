@@ -87,11 +87,12 @@ internal sealed class MainWindow : Window
         _config = config;
         _controller = controller;
 
-        Size = new Vector2(1120, 740);
+        // 窗口默认与最小尺寸都收紧到紧凑大小（约 690×456，对应设计稿红框）；需要更大时可自由拉大，最大不限制到屏幕。
+        Size = new Vector2(690, 456);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(940, 620),
+            MinimumSize = new Vector2(690, 456),
             MaximumSize = new Vector2(4096, 2160),
         };
     }
