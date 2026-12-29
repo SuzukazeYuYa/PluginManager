@@ -28,6 +28,7 @@ internal sealed class MainWindow : Window
     private const float FavoriteChipHeight = 32f;
     private const float FavoriteChipPadding = 8f;
     private const float FavoriteNameMaxWidth = 160f;
+    private const float MemberIconSize = 20f;
 
     private static readonly Vector4 Accent = new(0.55f, 0.75f, 1.00f, 1f);
     private static readonly Vector4 Green = new(0.45f, 0.85f, 0.55f, 1f);
@@ -805,7 +806,7 @@ internal sealed class MainWindow : Window
     /// </summary>
     private void DrawPluginStateCell(PluginEntry p, bool locked)
     {
-        var (stateText, stateColor) = GetStateDisplay(p, hideDefaultStates: true);
+        var (stateText, stateColor) = GetStateDisplay(p);
         var drew = false;
 
         if (stateText.Length > 0)
@@ -1353,11 +1354,11 @@ internal sealed class MainWindow : Window
             {
                 ImGui.TextDisabled("暂无成员。到「插件列表」页点击插件行的「合集管理」，勾选本集合即可加入。");
             }
-            else if (ImGui.BeginTable($"##pmMemberTable_{g.Id}", 3,
+            else if (ImGui.BeginTable($"##pmMemberTable_{g.Id}", 2,
                          ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoSavedSettings))
             {
+                // 成员列表只保留「小图标 + 插件名称」与右侧「移出」按钮，不再显示内部名、运行状态等说明文字。
                 ImGui.TableSetupColumn("插件", ImGuiTableColumnFlags.WidthStretch, 1.0f);
-                ImGui.TableSetupColumn("状态", ImGuiTableColumnFlags.WidthFixed, 104f);
                 ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 68f);
                 ImGui.TableHeadersRow();
 
@@ -1367,30 +1368,17 @@ internal sealed class MainWindow : Window
                     ImGui.TableNextRow();
 
                     ImGui.TableSetColumnIndex(0);
+                    ImGui.BeginGroup();
+                    DrawSmallPluginIcon(entry, internalName, MemberIconSize);
+                    ImGui.SameLine(0f, 6f);
                     ImGui.AlignTextToFramePadding();
                     if (entry != null)
-                    {
                         ImGui.TextUnformatted(entry.Name);
-                        ImGui.SameLine(0f, 8f);
-                        ImGui.TextColored(Dim, entry.InternalName);
-                    }
                     else
-                    {
-                        ImGui.TextColored(Gray, internalName);
-                        ImGui.SameLine(0f, 8f);
-                        ImGui.TextColored(Yellow, "（未安装）");
-                    }
+                        ImGui.TextColored(Gray, internalName); // 未安装：占位小图标 + 内部名（灰）
+                    ImGui.EndGroup();
 
                     ImGui.TableSetColumnIndex(1);
-                    if (entry != null)
-                        DrawStateText(entry);
-                    else
-                    {
-                        ImGui.AlignTextToFramePadding();
-                        ImGui.TextColored(Yellow, "未安装");
-                    }
-
-                    ImGui.TableSetColumnIndex(2);
                     ImGui.BeginDisabled(busy);
                     if (ImGui.Button($"移出##pmRemove_{g.Id}_{internalName}", new Vector2(56f, 0f)))
                     {
@@ -1404,6 +1392,35 @@ internal sealed class MainWindow : Window
             }
         }
         ImGui.EndChild();
+    }
+
+    /// <summary>
+    /// 列表用的小图标：优先取插件图标（原生图标缓存/默认图标），取不到时画圆角占位块 + 名称首字；未安装（entry 为 null）时压暗。
+    /// 当前位置绘制并推进同等尺寸的布局占位。
+    /// </summary>
+    private void DrawSmallPluginIcon(PluginEntry? entry, string fallbackName, float size)
+    {
+        var min = ImGui.GetCursorScreenPos();
+        var max = min + new Vector2(size, size);
+        var drawList = ImGui.GetWindowDrawList();
+        var texture = entry == null ? null : (_controller.GetIcon(entry) ?? _controller.DefaultIcon);
+
+        if (texture != null)
+        {
+            drawList.AddImageRounded(texture.Handle, min, max, Vector2.Zero, Vector2.One,
+                ImGui.GetColorU32(new Vector4(1f, 1f, 1f, entry == null ? 0.55f : 1f)), 4f);
+        }
+        else
+        {
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(0.20f, 0.24f, 0.32f, entry == null ? 0.55f : 0.95f)), 4f);
+            var source = entry?.Name ?? fallbackName;
+            var initial = string.IsNullOrWhiteSpace(source) ? "?" : source.Substring(0, 1).ToUpperInvariant();
+            var textSize = ImGui.CalcTextSize(initial);
+            drawList.AddText(min + new Vector2(MathF.Round((size - textSize.X) * 0.5f), MathF.Round((size - textSize.Y) * 0.5f)),
+                ImGui.GetColorU32(new Vector4(0.85f, 0.90f, 1f, entry == null ? 0.6f : 0.95f)), initial);
+        }
+
+        ImGui.Dummy(new Vector2(size, size));
     }
 
     // ==================== 从原生合集导入 ====================
@@ -1589,11 +1606,11 @@ internal sealed class MainWindow : Window
     private PluginEntry? FindEntry(string internalName) =>
         _controller.Plugins.FirstOrDefault(p => p.InternalName == internalName);
 
-    /// <param name="p">插件快照。</param>
-    /// <param name="hideDefaultStates">
-    /// true 用于插件列表「状态」列：正常的“运行中”与普通的“已关闭”（未运行且未要求开启）都不返回文字，避免与开关状态重复。
-    /// </param>
-    private static (string Text, Vector4 Color) GetStateDisplay(PluginEntry p, bool hideDefaultStates = false)
+    /// <summary>
+    /// 插件列表「状态」列的文字与颜色：正常的“运行中”与普通的“已关闭”（未运行且未要求开启）都不返回文字，
+    /// 避免与开关状态重复；只在异常 / 过渡状态时返回说明文字（空字符串表示该列只显示集合标签）。
+    /// </summary>
+    private static (string Text, Vector4 Color) GetStateDisplay(PluginEntry p)
     {
         if (p.IsSelf)
             return ("本管理器", Accent);
@@ -1603,8 +1620,8 @@ internal sealed class MainWindow : Window
         switch (p.State)
         {
             case PluginRunState.Loaded:
-                // 插件列表的状态列不显示正常的“运行中”（开关本身已表达），仅成员列表等处保留。
-                return hideDefaultStates ? (string.Empty, Green) : ("运行中", Green);
+                // 正常的“运行中”由开关本身表达，不再用文字重复。
+                return (string.Empty, Green);
             case PluginRunState.Loading:
                 return ("加载中…", Yellow);
             case PluginRunState.Unloading:
@@ -1625,14 +1642,7 @@ internal sealed class MainWindow : Window
             return ("API 过时", Yellow);
         if (p.WantEnabled)
             return ("未运行", Yellow);
-        return hideDefaultStates ? (string.Empty, Gray) : ("已关闭", Gray);
-    }
-
-    private static void DrawStateText(PluginEntry p)
-    {
-        var (text, color) = GetStateDisplay(p);
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextColored(color, text);
+        return (string.Empty, Gray);
     }
 
     private void ExecuteGroupOp(string title, Func<List<PluginChange>> plannerAction)
