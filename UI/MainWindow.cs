@@ -329,64 +329,47 @@ internal sealed class MainWindow : Window
             return;
         }
 
-        // 底部提示按实际换行高度预留空间，表格再占剩余高度，避免提示被表格/按钮压住或超出窗口。
-        const string footer = "提示：常驻集合开启期间，其中插件一直保持开启；多个集合同持有一个插件时，需要全部关闭该插件才会关闭。";
-        var footerWrapWidth = Math.Max(200f, ImGui.GetContentRegionAvail().X);
-        var footerHeight = ImGui.CalcTextSize(footer, false, footerWrapWidth).Y;
-        var spacingY = ImGui.GetStyle().ItemSpacing.Y;
-        var tableHeight = Math.Max(80f, ImGui.GetContentRegionAvail().Y - footerHeight - spacingY - 6f);
-        if (ImGui.BeginTable("##pmQuickPersistentTable", 4,
-                ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoSavedSettings,
-                new Vector2(0f, tableHeight)))
+        // 与情景模式一致：做成一排可自动换行的按钮，不再做成列表/表格。
+        // 已开启的常驻集合按钮用绿色高亮并带“已开启 · ”前缀，点击即切换开启/关闭整个集合。
+        var persistentLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+        var hasPersistentPrev = false;
+
+        ImGui.BeginDisabled(busy);
+        foreach (var g in persistentGroups)
         {
-            ImGui.TableSetupScrollFreeze(0, 1);
-            ImGui.TableSetupColumn("常驻集合", ImGuiTableColumnFlags.WidthStretch, 1.0f);
-            ImGui.TableSetupColumn("状态", ImGuiTableColumnFlags.WidthFixed, 96f);
-            ImGui.TableSetupColumn("成员", ImGuiTableColumnFlags.WidthFixed, 88f);
-            ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 96f);
-            ImGui.TableHeadersRow();
+            var isOn = g.Enabled;
+            var text = isOn ? $"已开启 · {g.Name}" : g.Name;
+            var buttonWidth = QuickButtonWidth(text);
 
-            foreach (var g in persistentGroups)
+            if (hasPersistentPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + buttonWidth <= persistentLineRight)
+                ImGui.SameLine(0f, QuickButtonSpacing);
+
+            if (isOn)
+                PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
+
+            if (ImGui.Button($"{text}##pmQuickToggle_{g.Id}", new Vector2(buttonWidth, 0f)))
             {
-                ImGui.TableNextRow();
-
-                ImGui.TableSetColumnIndex(0);
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextUnformatted(g.Name);
-
-                ImGui.TableSetColumnIndex(1);
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextColored(g.Enabled ? Green : Gray, g.Enabled ? "已开启" : "已关闭");
-
-                ImGui.TableSetColumnIndex(2);
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextDisabled($"{g.Plugins.Count} 个");
-
-                ImGui.TableSetColumnIndex(3);
-                ImGui.BeginDisabled(busy);
-                if (g.Enabled)
-                {
-                    PushButtonColors(ButtonOff, ButtonOffHovered, ButtonOffActive);
-                    if (ImGui.Button($"关闭##pmQuickToggle_{g.Id}", new Vector2(80f, 0f)))
-                        ExecuteGroupOp($"关闭常驻集合「{g.Name}」", () => GroupPlanner.DisablePersistent(_config, g.Id));
-                    PopButtonColors();
-                }
+                if (isOn)
+                    ExecuteGroupOp($"关闭常驻集合「{g.Name}」", () => GroupPlanner.DisablePersistent(_config, g.Id));
                 else
-                {
-                    PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
-                    if (ImGui.Button($"开启##pmQuickToggle_{g.Id}", new Vector2(80f, 0f)))
-                        ExecuteGroupOp($"开启常驻集合「{g.Name}」", () => GroupPlanner.EnablePersistent(_config, g.Id));
-                    PopButtonColors();
-                }
-                ImGui.EndDisabled();
+                    ExecuteGroupOp($"开启常驻集合「{g.Name}」", () => GroupPlanner.EnablePersistent(_config, g.Id));
             }
 
-            ImGui.EndTable();
+            if (isOn)
+                PopButtonColors();
+
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(isOn
+                    ? $"点击关闭常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）"
+                    : $"点击开启常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）");
+
+            hasPersistentPrev = true;
         }
+        ImGui.EndDisabled();
 
         ImGui.Spacing();
         ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-        ImGui.TextWrapped(footer);
+        ImGui.TextWrapped("点击按钮即开启/关闭整个常驻集合：常驻集合开启期间其中插件一直保持开启；多个集合同持有一个插件时，需要全部关闭该插件才会关闭。");
         ImGui.PopStyleColor();
     }
 
