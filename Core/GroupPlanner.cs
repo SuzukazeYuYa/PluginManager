@@ -388,6 +388,24 @@ public static class GroupPlanner
     public static bool RemoveFavorite(Configuration config, string internalName) =>
         config.Favorites.Remove(internalName);
 
+    /// <summary>
+    /// 把收藏夹里的 <paramref name="sourceName"/> 拖到 <paramref name="targetName"/> 的位置：
+    /// 向后拖（源在目标之前）时插到目标之后；向前拖（源在目标之后）时插到目标之前（与 ImGui 列表拖动重排的习惯一致）。
+    /// 任一名称不在收藏夹或两者相同则返回 false 且不改变顺序。
+    /// </summary>
+    public static bool MoveFavorite(Configuration config, string sourceName, string targetName)
+    {
+        var from = config.Favorites.IndexOf(sourceName);
+        var to = config.Favorites.IndexOf(targetName);
+        if (from < 0 || to < 0 || from == to)
+            return false;
+
+        config.Favorites.RemoveAt(from);
+        var insertAt = Math.Clamp(to, 0, config.Favorites.Count);
+        config.Favorites.Insert(insertAt, sourceName);
+        return true;
+    }
+
     // ==================== 从外部合集导入 ====================
 
     /// <summary>

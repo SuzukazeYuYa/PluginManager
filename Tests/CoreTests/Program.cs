@@ -32,6 +32,7 @@ internal static class Program
         TestImportFromCollections();
         TestImportNameConflicts();
         TestFavorites();
+        TestFavoriteMove();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_passed}，失败 {_failed}");
@@ -434,6 +435,22 @@ internal static class Program
         dirty.Favorites = new List<string> { "A", "A", " ", "B" };
         dirty.Normalize();
         Check("Normalize：Favorites 去重去空", dirty.Favorites.SequenceEqual(new[] { "A", "B" }));
+    }
+
+    private static void TestFavoriteMove()
+    {
+        var cfg = new Configuration();
+        foreach (var name in new[] { "A", "B", "C", "D" })
+            GroupPlanner.AddFavorite(cfg, name);
+
+        Check("收藏夹排序：向后拖（A 拖到 C）得到 [B, C, A, D]", GroupPlanner.MoveFavorite(cfg, "A", "C") && cfg.Favorites.SequenceEqual(new[] { "B", "C", "A", "D" }));
+        Check("收藏夹排序：向前拖（D 拖到 B）得到 [D, B, C, A]", GroupPlanner.MoveFavorite(cfg, "D", "B") && cfg.Favorites.SequenceEqual(new[] { "D", "B", "C", "A" }));
+        Check("收藏夹排序：拖到自身返回 false 且顺序不变", !GroupPlanner.MoveFavorite(cfg, "B", "B") && cfg.Favorites.SequenceEqual(new[] { "D", "B", "C", "A" }));
+        Check("收藏夹排序：不存在的名称返回 false 且顺序不变",
+            !GroupPlanner.MoveFavorite(cfg, "X", "B") && !GroupPlanner.MoveFavorite(cfg, "B", "X")
+            && cfg.Favorites.SequenceEqual(new[] { "D", "B", "C", "A" }));
+        Check("收藏夹排序：相邻后移（D 拖到相邻的 B）得到 [B, D, C, A]", GroupPlanner.MoveFavorite(cfg, "D", "B") && cfg.Favorites.SequenceEqual(new[] { "B", "D", "C", "A" }));
+        Check("收藏夹排序：相邻前移（A 拖到相邻的 C）得到 [B, D, A, C]", GroupPlanner.MoveFavorite(cfg, "A", "C") && cfg.Favorites.SequenceEqual(new[] { "B", "D", "A", "C" }));
     }
 
     private static bool CatchManualOff(Configuration cfg, string internalName)

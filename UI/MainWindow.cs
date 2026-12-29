@@ -29,6 +29,7 @@ internal sealed class MainWindow : Window
     private const float FavoriteChipPadding = 8f;
     private const float FavoriteNameMaxWidth = 160f;
     private const float MemberIconSize = 20f;
+    private const string FavoriteDragPayloadType = "PM_FAVORITE";
 
     private static readonly Vector4 Accent = new(0.55f, 0.75f, 1.00f, 1f);
     private static readonly Vector4 Green = new(0.45f, 0.85f, 0.55f, 1f);
@@ -69,6 +70,10 @@ internal sealed class MainWindow : Window
     private bool _focusEditNameInput;
     private string? _pendingDeleteGroupId;
     private bool _openDeletePopup;
+
+    // ---- 收藏夹拖动排序（管理） ----
+    private bool _favoriteManageMode;
+    private int _dragFavoriteIndex = -1;
 
     // ---- 从原生合集导入弹窗 ----
     private bool _openImportModal;
@@ -273,34 +278,50 @@ internal sealed class MainWindow : Window
         var active = GroupPlanner.GetActiveExclusive(_config);
 
         // ---- 收藏夹（全局唯一的特殊合集；没有已安装的收藏插件时整段不显示） ----
-        var favorites = new List<PluginEntry>();
-        foreach (var favoriteName in _config.Favorites)
-        {
-            var entry = FindEntry(favoriteName);
-            if (entry != null && !entry.IsSelf)
-                favorites.Add(entry);
-        }
+        var favorites = CollectFavoriteEntries();
 
         if (favorites.Count > 0)
         {
             ImGui.TextColored(Favorite, "收藏夹");
             ImGui.SameLine(0f, 10f);
             ImGui.TextDisabled($"{favorites.Count} 个");
+
+            // 管理按钮：点击进入/退出拖动排序模式（管理 ⇄ 取消）。
+            SameLineRight(56f);
+            if (ImGui.Button(_favoriteManageMode ? "取消##pmFavManage" : "管理##pmFavManage", new Vector2(52f, 0f)))
+            {
+                _favoriteManageMode = !_favoriteManageMode;
+                _dragFavoriteIndex = -1;
+            }
+
             ImGui.Separator();
+
+            if (_favoriteManageMode)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Text, Dim);
+                ImGui.TextWrapped("按住收藏条目拖到另一个条目上即可调整顺序；点击「取消」结束拖动调整。");
+                ImGui.PopStyleColor();
+            }
 
             var favoriteLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
             var hasFavoritePrev = false;
-            foreach (var entry in favorites)
+            for (var i = 0; i < favorites.Count; i++)
             {
+                var entry = favorites[i];
                 var itemWidth = FavoriteItemWidth(entry);
                 if (hasFavoritePrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + itemWidth <= favoriteLineRight)
                     ImGui.SameLine(0f, QuickButtonSpacing);
 
-                DrawFavoriteItem(entry, busy);
+                DrawFavoriteItem(entry, busy, i, _favoriteManageMode);
                 hasFavoritePrev = true;
             }
 
             ImGui.Spacing();
+        }
+        else
+        {
+            _favoriteManageMode = false;
+            _dragFavoriteIndex = -1;
         }
 
         // ---- 情景模式 ----
@@ -419,28 +440,64 @@ internal sealed class MainWindow : Window
     private static float FavoriteItemWidth(PluginEntry p) =>
         FavoriteChipPadding * 2f + FavoriteIconSize + 6f + ImGui.CalcTextSize(FitText(p.Name, FavoriteNameMaxWidth)).X + 10f + FavoriteSwitchWidth;
 
+    /// <summary>按配置顺序收集「已安装且非自身」的收藏插件（未安装的收藏项不显示，也不参与排序下标）。</summary>
+    private List<PluginEntry> CollectFavoriteEntries()
+    {
+        var list = new List<PluginEntry>();
+        foreach (var favoriteName in _config.Favorites)
+        {
+            var entry = FindEntry(favoriteName);
+            if (entry != null && !entry.IsSelf)
+                list.Add(entry);
+        }
+
+        return list;
+    }
+
+    /// <summary>把界面上下标为 from/to 的收藏条目调换位置（经 GroupPlanner.MoveFavorite 改配置并立即保存）。</summary>
+    private void MoveFavoriteByDisplayedIndex(int from, int to)
+    {
+        var shown = CollectFavoriteEntries();
+        if (from < 0 || from >= shown.Count || to < 0 || to >= shown.Count || from == to)
+            return;
+
+        if (GroupPlanner.MoveFavorite(_config, shown[from].InternalName, shown[to].InternalName))
+            _config.Save();
+    }
+
     /// <summary>
     /// 首页收藏夹条目：图标 + 名称 + 图形化开关（用胶囊滑块的颜色与圆钮位置表示开关，不用文字）。
-    /// 点击滑块单独开关该插件：被已开启常驻集合/当前情景持有时锁定为开（压暗不可点，悬停提示持有者）；
-    /// 处于关闭状态时可直接开启；开启后若未被规则锁定也可再关闭。收藏夹本身不锁定任何插件，也不参与规则清扫。
+    /// 普通模式：点击滑块单独开关该插件——被已开启常驻集合/当前情景持有时锁定为开（压暗不可点，悬停提示持有者），
+    /// 处于关闭状态时可直接开启，未被锁定时可自由开关。
+    /// 管理（拖动排序）模式：整块条目作为拖放源与拖放目标，按住拖到另一条目上即可调整收藏顺序（立即保存）；此时开关仅作图形展示。
     /// </summary>
-    private void DrawFavoriteItem(PluginEntry p, bool busy)
+    private void DrawFavoriteItem(PluginEntry p, bool busy, int index, bool manageMode)
     {
         var locked = GroupPlanner.IsLockedOn(_config, p.InternalName, out var holders);
         var isOn = p.IsChecked;
-        var canToggle = !busy && !locked && !p.IsBusyState;
+        var canToggle = !manageMode && !busy && !locked && !p.IsBusyState;
 
         var nameText = FitText(p.Name, FavoriteNameMaxWidth);
         var nameWidth = ImGui.CalcTextSize(nameText).X;
         var width = FavoriteChipPadding * 2f + FavoriteIconSize + 6f + nameWidth + 10f + FavoriteSwitchWidth;
         const float height = FavoriteChipHeight;
+        var size = new Vector2(width, height);
         var p0 = ImGui.GetCursorScreenPos();
         var drawList = ImGui.GetWindowDrawList();
 
-        // 圆角底板：开启时偏主题蓝，关闭时近透明浅色。
+        var chipHovered = false;
+        if (manageMode)
+        {
+            // 管理模式下先提交整块隐形按钮作为拖放项（同时承担布局占位）。
+            ImGui.InvisibleButton($"##pmFavDrag_{p.InternalName}", size);
+            chipHovered = ImGui.IsItemHovered();
+        }
+
+        // 圆角底板：开启时偏主题蓝，关闭时近透明浅色；管理模式悬停时描亮边提示可拖动。
         var bg = isOn ? new Vector4(0.20f, 0.31f, 0.48f, 0.95f) : new Vector4(1f, 1f, 1f, 0.06f);
-        drawList.AddRectFilled(p0, p0 + new Vector2(width, height), ImGui.GetColorU32(bg), 6f);
-        drawList.AddRect(p0, p0 + new Vector2(width, height), ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 6f);
+        var borderColor = manageMode && chipHovered ? new Vector4(0.55f, 0.75f, 1f, 0.90f) : new Vector4(1f, 1f, 1f, 0.10f);
+        drawList.AddRectFilled(p0, p0 + size, ImGui.GetColorU32(bg), 6f);
+        drawList.AddRect(p0, p0 + size, ImGui.GetColorU32(borderColor), 6f);
 
         // 图标
         var iconMin = p0 + new Vector2(FavoriteChipPadding, MathF.Round((height - FavoriteIconSize) * 0.5f));
@@ -465,8 +522,38 @@ internal sealed class MainWindow : Window
         var namePos = p0 + new Vector2(FavoriteChipPadding + FavoriteIconSize + 6f, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
         drawList.AddText(namePos, ImGui.GetColorU32(isOn ? new Vector4(0.96f, 0.97f, 1f, 1f) : new Vector4(0.74f, 0.78f, 0.86f, 1f)), nameText);
 
-        // 图形化开关（唯一可点击区域，状态完全用颜色与圆钮位置表达）
         var switchPos = p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth, MathF.Round((height - FavoriteSwitchHeight) * 0.5f));
+
+        if (manageMode)
+        {
+            // 管理模式：开关只画图形不可点；整块条目既是拖放源也是拖放目标。
+            DrawToggleSwitchVisual(switchPos, isOn, !locked && !p.IsBusyState, false, FavoriteSwitchWidth, FavoriteSwitchHeight);
+
+            if (ImGui.BeginDragDropSource())
+            {
+                _dragFavoriteIndex = index;
+                ImGui.SetDragDropPayload(FavoriteDragPayloadType, new byte[] { 1 }, (ImGuiCond)0);
+                ImGui.TextUnformatted("收藏：" + p.Name);
+                ImGui.EndDragDropSource();
+            }
+
+            if (ImGui.BeginDragDropTarget())
+            {
+                var payload = ImGui.AcceptDragDropPayload(FavoriteDragPayloadType, (ImGuiDragDropFlags)0);
+                if (!payload.IsNull && payload.IsDelivery() && _dragFavoriteIndex >= 0 && _dragFavoriteIndex != index)
+                {
+                    MoveFavoriteByDisplayedIndex(_dragFavoriteIndex, index);
+                    _dragFavoriteIndex = -1;
+                }
+                ImGui.EndDragDropTarget();
+            }
+
+            if (chipHovered)
+                ImGui.SetTooltip("按住拖动调整收藏夹顺序");
+            return;
+        }
+
+        // 普通模式：图形化开关是唯一可点击区域（状态完全用颜色与圆钮位置表达）。
         ImGui.SetCursorScreenPos(switchPos);
         var clicked = DrawToggleSwitch($"##pmFavToggle_{p.InternalName}", isOn, canToggle, out var hovered, FavoriteSwitchWidth, FavoriteSwitchHeight);
         if (hovered)
@@ -488,7 +575,7 @@ internal sealed class MainWindow : Window
 
         // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响开关点击。
         ImGui.SetCursorScreenPos(p0);
-        ImGui.Dummy(new Vector2(width, height));
+        ImGui.Dummy(size);
     }
 
     // ==================== 插件列表页 ====================
@@ -734,17 +821,27 @@ internal sealed class MainWindow : Window
         return p.IsChecked ? "点击关闭该插件" : "点击开启该插件";
     }
 
-    /// <summary>胶囊形开关（轨道 + 白色圆钮）：开启时圆钮在右、蓝色轨道；关闭时圆钮在左、灰色轨道。</summary>
+    /// <summary>胶囊形开关（交互）：在当前位置画开关并接收点击；绘制细节见 <see cref="DrawToggleSwitchVisual"/>。</summary>
     private static bool DrawToggleSwitch(string id, bool value, bool enabled, out bool hovered, float width = SwitchWidth, float height = SwitchHeight)
     {
         var min = ImGui.GetCursorScreenPos();
         var size = new Vector2(width, height);
-        var max = min + size;
 
         ImGui.InvisibleButton(id, size);
         hovered = ImGui.IsItemHovered(enabled ? ImGuiHoveredFlags.None : ImGuiHoveredFlags.AllowWhenDisabled);
         var clicked = enabled && ImGui.IsItemClicked();
 
+        DrawToggleSwitchVisual(min, value, enabled, hovered, width, height);
+        return clicked;
+    }
+
+    /// <summary>
+    /// 纯绘制胶囊开关（不创建任何 ImGui 项）：开启时圆钮在右、蓝色轨道；关闭时圆钮在左、灰色轨道。
+    /// 禁用的视觉会保留状态色但压暗（被集合锁定 / 忙碌 / 自身）。收藏夹管理模式下用它画不可点的静态图形。
+    /// </summary>
+    private static void DrawToggleSwitchVisual(Vector2 min, bool value, bool enabled, bool hovered, float width, float height)
+    {
+        var max = min + new Vector2(width, height);
         var drawList = ImGui.GetWindowDrawList();
         var radius = height * 0.5f;
         var knobInset = 3f * (height / SwitchHeight);
@@ -757,7 +854,7 @@ internal sealed class MainWindow : Window
             drawList.AddRectFilled(min, max, ImGui.GetColorU32(trackDisabled), radius);
             var knobDisabled = new Vector2(value ? max.X - radius : min.X + radius, min.Y + radius);
             drawList.AddCircleFilled(knobDisabled, radius - knobInset, ImGui.GetColorU32(new Vector4(0.86f, 0.87f, 0.90f, 0.65f)), 20);
-            return false;
+            return;
         }
 
         Vector4 track;
@@ -772,7 +869,6 @@ internal sealed class MainWindow : Window
 
         var knobCenter = new Vector2(value ? max.X - radius : min.X + radius, min.Y + radius);
         drawList.AddCircleFilled(knobCenter, radius - knobInset, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 1f)), 20);
-        return clicked;
     }
 
     private void DrawPluginIcon(PluginEntry p, float size)
