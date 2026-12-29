@@ -149,3 +149,18 @@ ilspycmd -t Dalamud.Plugin.Internal.Types.LocalPlugin $dll | Select-String "publ
 ```
 
 同时更新 `PluginManager.csproj` 的引用目录 / `PluginManager.json` 的 `DalamudApiLevel`，并重建。
+
+## 9. 版本管理与发布（卫月规则 / MuAi 仓库）
+
+- 源码仓库：`https://github.com/SuzukazeYuYa/PluginManager`（`main`），本地工作目录 `D:\Projects\Dalamud\PluginManager`；当前随附 `v1.0.0.0` 标签。
+- 提交习惯：功能/修复提交用中文说明改动；发版时单独提交版本号变更，格式 `版本：x.y.z.w，…`（若该版本同时改了清单描述等，一并放入该提交，参考 WorldGrouping 仓库历史）。
+- 版本号必须四处一致：`PluginManager.csproj` 的 `<Version>`、`PluginManager.json` 的 `AssemblyVersion`、`pluginmaster.json` 条目的 `AssemblyVersion`、`dist\PluginManager\<版本>\` 目录名及包内清单；`package-release.ps1` 会校验 dll 与清单版本。
+- 图标：仓库只保留 `docs/icon.png`（512×512 正方形 PNG，`IconUrl` 指它）；csproj 以 `<None Include="docs\icon.png" Link="images\icon.png" CopyToOutputDirectory="PreserveNewest" />` 复制到 `bin\Release\images\icon.png`，开发/本地插件由此读取列表图标，发布仓库 `assets/PluginManager/icon.png` 为同一份图。
+- 发布到 MuAi 卫月第三方仓库（`D:\Projects\Dalamud\MuAi`，`pluginmaster.json` 为库链 `https://raw.githubusercontent.com/SuzukazeYuYa/MuAi/main/pluginmaster.json`）：
+  1. 构建 Release（`dotnet build PluginManager.csproj -c Release`），确认 `bin\Release` 含 `PluginManager.dll`、`PluginManager.deps.json`、`PluginManager.json`、`images\icon.png`。
+  2. 打包 `MuAi\dist\PluginManager\<版本>\PluginManager.zip`（内容即上述文件）+ `SHA256SUMS.txt`（`<sha256>  PluginManager.zip`）+ `BUILDINFO.json`（`plugin / version / builtAt / sourceCommit / package / packageSha256 / dllSha256`）。`scripts\package-release.ps1` 的 `$plugins` 已含 `PluginManager`（整表跑会重打所有插件，仅发本插件时按脚本同样步骤单独打包，避免动到其他插件的历史 dist）。
+  3. 复制 `docs\icon.png` → `MuAi\assets\PluginManager\icon.png`；写 `MuAi\docs\更新说明-PluginManager-<版本>.md`；更新 `MuAi\README.md` 插件表。
+  4. 在 MuAi 提交上述文件（消息如 `PluginManager <版本>：…`），取得该提交完整哈希；再修改 `pluginmaster.json` 的 `IconUrl / DownloadLinkInstall / DownloadLinkUpdate` 为 `https://raw.githubusercontent.com/SuzukazeYuYa/MuAi/<完整哈希>/...`（**固定 commit 直链**，不要用 branch），`LastUpdate` 用当前 Unix 秒、`Changelog` 写本版摘要；单独提交 `pluginmaster：PluginManager <版本> 指向本次发布提交`。
+  5. 本地校验：`scripts\validate-repository.ps1`（需 pwsh；本机只有 Windows PowerShell 5.1 时，把脚本另存为带 BOM 的 UTF-8 临时副本再 `-RepoRoot D:\Projects\Dalamud\MuAi` 运行）；推送 MuAi 后 GitHub Actions `validate` 也会再跑。
+  6. `git push origin main`（源码仓库与 MuAi 仓库均推）；发布后用 `raw.githubusercontent.com` 的固定链接 HEAD 请求确认 200、下载 zip 核对 SHA256 与 BUILDINFO 一致。
+- 工作副本约定：日常改动在交付目录 `outputs\PluginManager` 完成后同步源文件（不含 `bin/obj/.git`）到 `D:\Projects\Dalamud\PluginManager`，再在后者执行 git 提交/推送；`bin\Release` 同步覆盖到 `F:\FF14\XIVLauncherTestPlugin\PluginManager`（含 `images\icon.png`）供本地开发插件验证。
