@@ -984,7 +984,7 @@ internal sealed class MainWindow : Window
         ImGui.EndChild();
     }
 
-    /// <summary>集合页顶部工具条：新建 / 重新应用 / 从插件合集导入；情景模式页右侧显示当前情景。</summary>
+    /// <summary>集合页顶部工具条：新建 / 重新应用 / 从插件合集导入；情景模式页在按钮行下方单独一行显示当前情景。</summary>
     private void DrawGroupToolbar(GroupType kind)
     {
         var exclusive = kind == GroupType.Exclusive;
@@ -1026,17 +1026,12 @@ internal sealed class MainWindow : Window
 
         if (exclusive)
         {
-            // 右侧显示当前情景，名称过长截断（悬停看全文）。
-            const float currentWidth = 240f;
-            SameLineRight(currentWidth);
+            // 「当前情景：名称」单独占一行（位于工具条按钮行下方，不再挤在同一行右侧），名称完整显示。
+            ImGui.Spacing();
             ImGui.AlignTextToFramePadding();
             ImGui.TextDisabled("当前情景：");
             ImGui.SameLine(0f, 2f);
-            var activeName = active?.Name ?? "无";
-            var nameMaxWidth = Math.Max(40f, currentWidth - ImGui.CalcTextSize("当前情景：").X - 4f);
-            ImGui.TextColored(active == null ? Gray : Teal, FitText(activeName, nameMaxWidth));
-            if (ImGui.IsItemHovered() && ImGui.CalcTextSize(activeName).X > nameMaxWidth)
-                ImGui.SetTooltip(activeName);
+            ImGui.TextColored(active == null ? Gray : Teal, active?.Name ?? "无");
         }
     }
 
