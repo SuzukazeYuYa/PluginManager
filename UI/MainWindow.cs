@@ -54,8 +54,9 @@ internal sealed class MainWindow : Window
     private string? _newGroupError;
     private bool _focusNewGroupInput;
     private string _renameBuffer = string.Empty;
-    private string? _renameGroupId;
+    private string? _renameGroupId; // 非 null 表示正在编辑该集合的名称
     private string? _renameError;
+    private bool _focusEditNameInput;
     private string? _pendingDeleteGroupId;
     private bool _openDeletePopup;
 
@@ -1097,25 +1098,45 @@ internal sealed class MainWindow : Window
         var exclusive = g.Type == GroupType.Exclusive;
         var busy = _controller.IsBusy;
 
-        // ---- 名称（回车或失焦提交重命名） ----
-        SyncRenameBuffer(g);
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextColored(Accent, "名称");
-        ImGui.SameLine(0f, 8f);
-        ImGui.SetNextItemWidth(300f);
-        if (ImGui.InputText("##pmRename", ref _renameBuffer, GroupPlanner.MaxGroupNameLength, ImGuiInputTextFlags.EnterReturnsTrue))
+        // ---- 名称：默认只读展示（防止误输入改掉名称），点名称后的铅笔图标才进入编辑 ----
+        if (_renameGroupId == g.Id)
         {
-            CommitRename(g);
-        }
-        else if (ImGui.IsItemDeactivatedAfterEdit())
-        {
-            CommitRename(g);
-        }
-
-        if (_renameError != null)
-        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Accent, "名称");
             ImGui.SameLine(0f, 8f);
-            ImGui.TextColored(Red, _renameError);
+            ImGui.SetNextItemWidth(260f);
+            if (_focusEditNameInput)
+            {
+                ImGui.SetKeyboardFocusHere();
+                _focusEditNameInput = false;
+            }
+
+            var submitted = ImGui.InputText("##pmRename", ref _renameBuffer, GroupPlanner.MaxGroupNameLength,
+                ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll);
+
+            ImGui.SameLine(0f, 6f);
+            if (submitted || ImGui.Button("确定##pmRenameOk", new Vector2(56f, 0f)))
+                CommitRenameEdit(g);
+
+            ImGui.SameLine(0f, 4f);
+            if (ImGui.Button("取消##pmRenameCancel", new Vector2(56f, 0f)) || ImGui.IsKeyPressed(ImGuiKey.Escape))
+                ResetRenameState();
+
+            if (_renameError != null)
+            {
+                ImGui.SameLine(0f, 8f);
+                ImGui.TextColored(Red, _renameError);
+            }
+        }
+        else
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Accent, "名称");
+            ImGui.SameLine(0f, 8f);
+            ImGui.TextUnformatted(g.Name);
+            ImGui.SameLine(0f, 6f);
+            if (DrawEditIconButton($"##pmEditName_{g.Id}"))
+                StartRenameEdit(g);
         }
 
         // ---- 状态说明与启停按钮 ----
@@ -1500,30 +1521,37 @@ internal sealed class MainWindow : Window
     /// <summary>无底部状态栏后，提示统一发到聊天栏（并写入日志）。</summary>
     private void ShowNotice(string message) => _controller.Notify(message);
 
+    /// <summary>退出名称编辑状态（也用于切换选中集合、删除/新建集合、关闭窗口时复位）。</summary>
     private void ResetRenameState()
     {
         _renameGroupId = null;
         _renameBuffer = string.Empty;
         _renameError = null;
+        _focusEditNameInput = false;
     }
 
-    private void SyncRenameBuffer(PluginGroup g)
+    /// <summary>点击铅笔图标后进入名称编辑：预填当前名称并聚焦输入框（全选，直接输入即覆盖）。</summary>
+    private void StartRenameEdit(PluginGroup g)
     {
-        if (_renameGroupId == g.Id)
-            return;
-
         _renameGroupId = g.Id;
         _renameBuffer = g.Name;
         _renameError = null;
+        _focusEditNameInput = true;
     }
 
-    private void CommitRename(PluginGroup g)
+    /// <summary>提交名称编辑：回车或点「确定」。校验失败留在编辑状态并显示原因；成功则保存并退出编辑。</summary>
+    private void CommitRenameEdit(PluginGroup g)
     {
-        var trimmed = _renameBuffer.Trim();
+        var trimmed = (_renameBuffer ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            _renameError = "集合名称不能为空";
+            return;
+        }
+
         if (trimmed == g.Name)
         {
-            _renameError = null;
-            _renameBuffer = g.Name;
+            ResetRenameState();
             return;
         }
 
@@ -1536,8 +1564,34 @@ internal sealed class MainWindow : Window
 
         GroupPlanner.RenameGroup(_config, g.Id, trimmed);
         _config.Save();
-        _renameBuffer = g.Name;
-        _renameError = null;
+        ResetRenameState();
+    }
+
+    /// <summary>名称后的“修改名称”图标按钮：自绘铅笔（不依赖字体是否含符号字形），悬停高亮并提示。</summary>
+    private static bool DrawEditIconButton(string id)
+    {
+        const float size = 22f;
+        var min = ImGui.GetCursorScreenPos();
+        var max = min + new Vector2(size, size);
+        var clicked = ImGui.InvisibleButton(id, new Vector2(size, size));
+        var hovered = ImGui.IsItemHovered();
+        if (hovered)
+            ImGui.SetTooltip("修改名称");
+
+        var drawList = ImGui.GetWindowDrawList();
+        if (hovered)
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 4f);
+
+        var color = ImGui.GetColorU32(hovered ? new Vector4(0.78f, 0.88f, 1f, 1f) : new Vector4(0.58f, 0.66f, 0.82f, 1f));
+
+        // 铅笔：斜向笔身 + 笔尾色带 + 左下笔尖三角
+        drawList.AddLine(min + new Vector2(7.2f, 14.8f), min + new Vector2(16.2f, 5.8f), color, 2.8f);
+        var bandCenter = min + new Vector2(14.6f, 7.4f);
+        drawList.AddLine(bandCenter - new Vector2(1.5f, 1.5f), bandCenter + new Vector2(1.5f, 1.5f),
+            ImGui.GetColorU32(new Vector4(0.16f, 0.20f, 0.28f, 1f)), 1.4f);
+        drawList.AddTriangleFilled(min + new Vector2(4.8f, 17.2f), min + new Vector2(8.2f, 15.8f), min + new Vector2(6.2f, 13.8f), color);
+
+        return clicked;
     }
 
     private static float QuickButtonWidth(string text) => ImGui.CalcTextSize(text).X + 28f;
