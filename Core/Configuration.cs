@@ -90,5 +90,9 @@ public sealed partial class Configuration
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Distinct(StringComparer.Ordinal)
             .ToList();
+
+        // 常驻与收藏夹互斥：同一插件不能同时出现在两个列表（脏数据时以常驻优先）。
+        if (PersistentPlugins.Count > 0)
+            Favorites.RemoveAll(p => PersistentPlugins.Contains(p, StringComparer.Ordinal));
     }
 }

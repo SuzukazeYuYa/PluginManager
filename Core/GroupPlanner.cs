@@ -111,7 +111,7 @@ public static class GroupPlanner
 
     /// <summary>
     /// 把插件设为常驻（加入全局常驻列表），并立即产生开启该插件的变更。
-    /// 已在常驻列表或名称为空时返回空列表。
+    /// 常驻与收藏夹互斥：若插件在收藏夹中会先自动移出收藏夹。已在常驻列表或名称为空时返回空列表。
     /// </summary>
     public static List<PluginChange> AddPersistent(Configuration config, string internalName)
     {
@@ -119,6 +119,7 @@ public static class GroupPlanner
         if (string.IsNullOrWhiteSpace(internalName) || IsPersistent(config, internalName))
             return changes;
 
+        config.Favorites.Remove(internalName);
         config.PersistentPlugins.Add(internalName);
         changes.Add(new PluginChange(internalName, true, "设为常驻（始终开启）"));
         return changes;
@@ -337,19 +338,27 @@ public static class GroupPlanner
         return changes;
     }
 
-    // ==================== 收藏夹（全局唯一特殊合集：仅数据归属，不参与规则） ====================
+    // ==================== 收藏夹（全局唯一特殊合集：与常驻互斥，平时仅数据归属，不参与规则） ====================
 
     public static bool IsFavorite(Configuration config, string internalName) =>
         config.Favorites.Contains(internalName, StringComparer.Ordinal);
 
-    /// <summary>把插件加入收藏夹。只改归属数据、不产生运行时变更；已在收藏夹或名称为空时返回 false。</summary>
-    public static bool AddFavorite(Configuration config, string internalName)
+    /// <summary>
+    /// 把插件加入收藏夹。收藏夹与常驻互斥：若插件当前是常驻，会先把它移出常驻——
+    /// 此时若它也不再被当前激活情景持有，则产生关闭该插件的变更（与 RemovePersistent 一致）；
+    /// 否则只改收藏夹归属数据、不产生运行时变更。已在收藏夹或名称为空时返回空列表。
+    /// </summary>
+    public static List<PluginChange> AddFavorite(Configuration config, string internalName)
     {
+        var changes = new List<PluginChange>();
         if (string.IsNullOrWhiteSpace(internalName) || IsFavorite(config, internalName))
-            return false;
+            return changes;
+
+        if (IsPersistent(config, internalName))
+            changes = RemovePersistent(config, internalName);
 
         config.Favorites.Add(internalName);
-        return true;
+        return changes;
     }
 
     /// <summary>把插件移出收藏夹。只改归属数据、不改变插件的开关状态。</summary>

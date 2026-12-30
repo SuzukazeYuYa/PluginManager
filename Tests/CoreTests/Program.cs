@@ -30,6 +30,7 @@ internal static class Program
         TestImportFromCollections();
         TestImportNameConflicts();
         TestFavorites();
+        TestFavoritePersistentExclusive();
         TestFavoriteMove();
         TestFavoriteNameDisplay();
         TestScenarioNameDisplay();
@@ -385,10 +386,10 @@ internal static class Program
     {
         var cfg = new Configuration();
 
-        Check("收藏夹：加入成功", GroupPlanner.AddFavorite(cfg, "F"));
-        Check("收藏夹：重复加入返回 false 且不重复", !GroupPlanner.AddFavorite(cfg, "F") && cfg.Favorites.Count == 1);
-        Check("收藏夹：空白名称不加入", !GroupPlanner.AddFavorite(cfg, "  ") && !GroupPlanner.AddFavorite(cfg, ""));
-        Check("收藏夹：查询归属", GroupPlanner.IsFavorite(cfg, "F") && !GroupPlanner.IsFavorite(cfg, "G"));
+        ExpectChanges("收藏夹：加入成功且不产生运行时变更", GroupPlanner.AddFavorite(cfg, "F"));
+        Check("收藏夹：加入后可查询归属", GroupPlanner.IsFavorite(cfg, "F") && !GroupPlanner.IsFavorite(cfg, "G"));
+        Check("收藏夹：重复加入不产生变更且不重复", GroupPlanner.AddFavorite(cfg, "F").Count == 0 && cfg.Favorites.Count == 1);
+        Check("收藏夹：空白名称不加入", GroupPlanner.AddFavorite(cfg, "  ").Count == 0 && GroupPlanner.AddFavorite(cfg, "").Count == 0);
 
         // 收藏夹不参与集合规则：不算“已分组”、不锁定、不进入重新应用与切换清扫。
         var x = Exclusive(cfg, "情景A", "A");
@@ -423,6 +424,41 @@ internal static class Program
         Check("Normalize：Favorites 去重去空", dirty.Favorites.SequenceEqual(new[] { "A", "B" }));
     }
 
+    private static void TestFavoritePersistentExclusive()
+    {
+        // 常驻 → 收藏夹：加入收藏夹自动移出常驻；未被当前情景持有时同时关闭。
+        var cfg = new Configuration();
+        ExpectChanges("互斥：设为常驻 A", GroupPlanner.AddPersistent(cfg, "A"), "+A");
+        ExpectChanges("互斥：常驻 A 加入收藏夹 → 自动移出常驻并关闭", GroupPlanner.AddFavorite(cfg, "A"), "-A");
+        Check("互斥：加入收藏夹后不再是常驻、已是收藏", GroupPlanner.IsFavorite(cfg, "A") && !GroupPlanner.IsPersistent(cfg, "A"));
+
+        // 收藏夹 → 常驻：设为常驻自动移出收藏夹并立即开启。
+        var cfg2 = new Configuration();
+        ExpectChanges("互斥：收藏夹 B 加入不产生变更", GroupPlanner.AddFavorite(cfg2, "B"));
+        ExpectChanges("互斥：收藏夹 B 设为常驻 → 自动移出收藏夹并开启", GroupPlanner.AddPersistent(cfg2, "B"), "+B");
+        Check("互斥：设为常驻后不再在收藏夹、已是常驻", GroupPlanner.IsPersistent(cfg2, "B") && !GroupPlanner.IsFavorite(cfg2, "B"));
+
+        // 当前情景持有时：常驻 → 收藏夹只解除常驻，不关闭（仍由当前情景锁定）。
+        var cfg3 = new Configuration();
+        GroupPlanner.AddPersistent(cfg3, "C");
+        var ex = Exclusive(cfg3, "情景", "C");
+        GroupPlanner.SwitchExclusive(cfg3, ex.Id);
+        ExpectChanges("互斥：当前情景持有的常驻加入收藏夹 → 移出常驻但不关闭", GroupPlanner.AddFavorite(cfg3, "C"));
+        Check("互斥：C 加入收藏夹且仍被当前情景锁定",
+            GroupPlanner.IsFavorite(cfg3, "C") && !GroupPlanner.IsPersistent(cfg3, "C")
+            && GroupPlanner.IsLockedOn(cfg3, "C", out var holders3) && holders3.All(h => h.Contains("当前情景模式")));
+
+        // Normalize 清理重叠：常驻优先。
+        var dirty = new Configuration
+        {
+            PersistentPlugins = new List<string> { "A" },
+            Favorites = new List<string> { "A", "B" },
+        };
+        dirty.Normalize();
+        Check("Normalize：常驻与收藏夹重叠时以常驻优先（收藏夹移除 A，保留 B）",
+            dirty.PersistentPlugins.SequenceEqual(new[] { "A" }) && dirty.Favorites.SequenceEqual(new[] { "B" }));
+    }
+
     private static void TestFavoriteMove()
     {
         var cfg = new Configuration();
@@ -446,11 +482,12 @@ internal static class Program
         Check("名称显示：中文/中英混合/空不算英文名",
             !FavoriteNameDisplay.IsEnglishName("自动交易") && !FavoriteNameDisplay.IsEnglishName("Auto 交易")
             && !FavoriteNameDisplay.IsEnglishName("") && !FavoriteNameDisplay.IsEnglishName(null));
-        Check("名称显示：驼峰单词取大写字母（AutoRetainer → AR）", FavoriteNameDisplay.AbbreviateEnglish("AutoRetainer") == "AR");
-        Check("名称显示：驼峰多段（SomethingLongName → SLN）", FavoriteNameDisplay.AbbreviateEnglish("SomethingLongName") == "SLN");
-        Check("名称显示：空格分词（Auto Retainer → AR）", FavoriteNameDisplay.AbbreviateEnglish("Auto Retainer") == "AR");
-        Check("名称显示：下划线分词+小写词（auto_retainer_plus → ARP）", FavoriteNameDisplay.AbbreviateEnglish("auto_retainer_plus") == "ARP");
-        Check("名称显示：连字符分词（vnavmesh-helper → VH）", FavoriteNameDisplay.AbbreviateEnglish("vnavmesh-helper") == "VH");
+        Check("名称显示：驼峰单词取大写字母并以点分隔（AutoRetainer → A.R）", FavoriteNameDisplay.AbbreviateEnglish("AutoRetainer") == "A.R");
+        Check("名称显示：驼峰多段以点分隔（SomethingLongName → S.L.N）", FavoriteNameDisplay.AbbreviateEnglish("SomethingLongName") == "S.L.N");
+        Check("名称显示：驼峰缩写示例（RotationSolverReborn → R.S.R）", FavoriteNameDisplay.AbbreviateEnglish("RotationSolverReborn") == "R.S.R");
+        Check("名称显示：空格分词（Auto Retainer → A.R）", FavoriteNameDisplay.AbbreviateEnglish("Auto Retainer") == "A.R");
+        Check("名称显示：下划线分词+小写词（auto_retainer_plus → A.R.P）", FavoriteNameDisplay.AbbreviateEnglish("auto_retainer_plus") == "A.R.P");
+        Check("名称显示：连字符分词（vnavmesh-helper → V.H）", FavoriteNameDisplay.AbbreviateEnglish("vnavmesh-helper") == "V.H");
         Check("名称显示：单个全小写单词退回首字母大写（vnavmesh → V）", FavoriteNameDisplay.AbbreviateEnglish("vnavmesh") == "V");
         Check("名称显示：只有首字母大写且无 camel（Penumbra → P）", FavoriteNameDisplay.AbbreviateEnglish("Penumbra") == "P");
         Check("名称显示：无字母数字时原样返回", FavoriteNameDisplay.AbbreviateEnglish("!!!") == "!!!");

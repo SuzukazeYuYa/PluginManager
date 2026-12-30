@@ -79,8 +79,11 @@ internal sealed class MainWindow : Window
     // ---- 常驻管理（开启后显示移除按钮，可把插件移出常驻） ----
     private bool _persistentManageMode;
 
-    // ---- 窗口最小尺寸（首次绘制时按 3 列收藏夹宽度动态计算） ----
+    // ---- 窗口最小尺寸（首次绘制时按 3 列收藏夹宽度动态计算，之后按实际布局可用宽度校正） ----
     private bool _minWindowApplied;
+    private float _baseMinWidth;
+    private float _extraMinWidth;
+    private bool _resetSizeCondition;
 
     // ---- 从原生合集导入弹窗 ----
     private bool _openImportModal;
@@ -115,27 +118,72 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 首次绘制时按实际字体计算窗口最小宽度：略大于 3 列收藏夹条目并排
-    /// （3×收藏条目固定宽 + 2 个间距 + 窗口左右内边距 + 预留竖向滚动条 + 少量余量），默认尺寸同步收紧到这个宽度。
+    /// 首次绘制时按实际字体估算窗口最小宽度：3 列收藏夹条目并排所需宽度 +
+    /// 窗口左右内边距 + 竖向滚动条预留 + 少量余量；默认尺寸同步收紧到这个宽度。
+    /// 实际布局里的额外占用（页签缩进、滚动条等）会在 DrawQuickTab 里按真实可用宽度再校正（EnsureThreeFavoritesFit）。
     /// </summary>
     private void ApplyInitialWindowMetrics()
     {
         _minWindowApplied = true;
-        var minWidth = MathF.Ceiling(FavoriteChipWidth() * 3f + QuickButtonSpacing * 2f + 16f + 14f + 12f);
-        var minHeight = 456f;
+        var style = ImGui.GetStyle();
+        _baseMinWidth = MathF.Ceiling(FavoriteChipWidth() * 3f + QuickButtonSpacing * 2f
+                                      + style.WindowPadding.X * 2f + style.ScrollbarSize + 10f);
+        _extraMinWidth = 0f;
+        ApplyWindowSizeConstraints();
+        Size = new Vector2(_baseMinWidth, 456f);
+    }
 
+    private void ApplyWindowSizeConstraints()
+    {
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(minWidth, minHeight),
+            MinimumSize = new Vector2(_baseMinWidth + _extraMinWidth, 456f),
             MaximumSize = new Vector2(4096f, 2160f),
         };
-        Size = new Vector2(minWidth, minHeight);
+    }
+
+    /// <summary>
+    /// 按实际布局校正最小宽度：用「窗口宽度 − 页签内容可用宽度」得到窗口内边距、页签缩进与滚动条等固定占用，
+    /// 最小宽度 = 3 个收藏夹条目宽 + 2 个间距 + 固定占用 + 10px 余量，保证最小宽度下收藏夹一行正好放下 3 个条目再多一点。
+    /// </summary>
+    private void EnsureThreeFavoritesFit()
+    {
+        var rowWidth = ImGui.GetContentRegionAvail().X;
+        if (rowWidth <= 1f)
+            return;
+
+        var needed = FavoriteChipWidth() * 3f + QuickButtonSpacing * 2f;
+        // 当前位于 ##pmTabArea 子窗口内：GetWindowWidth() 是子窗口宽，加上主窗口左右内边距才是完整窗口宽；
+        // 子窗口宽 − 行可用宽 = 页签缩进 + 子窗口滚动条等固定占用。
+        var chrome = Math.Max(0f, ImGui.GetWindowWidth() - rowWidth) + ImGui.GetStyle().WindowPadding.X * 2f;
+        var targetMin = MathF.Ceiling(needed + chrome + 10f);
+        var newExtra = Math.Max(0f, targetMin - _baseMinWidth);
+        if (newExtra <= _extraMinWidth + 0.5f)
+            return;
+
+        _extraMinWidth = newExtra;
+        ApplyWindowSizeConstraints();
+        var minWidth = _baseMinWidth + _extraMinWidth;
+        var currentSize = Size ?? new Vector2(minWidth, 456f);
+        if (currentSize.X < minWidth)
+        {
+            Size = new Vector2(minWidth, currentSize.Y);
+            SizeCondition = ImGuiCond.Always;
+            _resetSizeCondition = true;
+        }
     }
 
     public override void Draw()
     {
         if (!_minWindowApplied)
             ApplyInitialWindowMetrics();
+
+        // 上次为了立即把窗口撑到新的最小宽度临时用了 Always，下一帧恢复为普通条件，避免锁死用户手动拉大。
+        if (_resetSizeCondition)
+        {
+            SizeCondition = ImGuiCond.FirstUseEver;
+            _resetSizeCondition = false;
+        }
 
         AutoRefresh();
 
@@ -282,6 +330,7 @@ internal sealed class MainWindow : Window
 
     private void DrawQuickTab()
     {
+        EnsureThreeFavoritesFit();
         var busy = _controller.IsBusy;
         var exclusiveGroups = _config.Groups.Where(g => g.Type == GroupType.Exclusive).ToList();
         var active = GroupPlanner.GetActiveExclusive(_config);
@@ -1107,11 +1156,12 @@ internal sealed class MainWindow : Window
         ImGui.TextDisabled("勾选即加入、取消即移出；常驻与收藏夹全局唯一");
         ImGui.Separator();
 
+        // 顺序：常驻 → 收藏夹 → 情景模式（收藏夹在情景模式上方）。
         DrawPersistentSection(p, busy);
         ImGui.Separator();
-        DrawMembershipSection(p, busy);
-        ImGui.Separator();
         DrawFavoriteSection(p, busy);
+        ImGui.Separator();
+        DrawMembershipSection(p, busy);
 
         ImGui.EndPopup();
     }
@@ -1133,10 +1183,13 @@ internal sealed class MainWindow : Window
         ImGui.EndDisabled();
 
         ImGui.SameLine(0f, 10f);
-        ImGui.TextDisabled("始终开启、优先级最高（移除常驻才会解除）");
+        ImGui.TextDisabled("始终开启、优先级最高（与收藏夹互斥）");
     }
 
-    /// <summary>合集管理弹窗里的「收藏夹」区：全局唯一、只是归属标记，不影响集合规则与运行状态。</summary>
+    /// <summary>
+    /// 合集管理弹窗里的「收藏夹」区：全局唯一、平时只是归属标记（可随时开关），与常驻互斥——
+    /// 勾选加入收藏夹时若插件是常驻，会自动移出常驻（未被当前情景持有时同时关闭该插件）。
+    /// </summary>
     private void DrawFavoriteSection(PluginEntry p, bool busy)
     {
         ImGui.TextColored(Favorite, "收藏夹");
@@ -1146,15 +1199,28 @@ internal sealed class MainWindow : Window
         if (ImGui.Checkbox($"加入收藏夹##pmFavorite_{p.InternalName}", ref isFavorite))
         {
             if (isFavorite)
-                GroupPlanner.AddFavorite(_config, p.InternalName);
+            {
+                var changes = GroupPlanner.AddFavorite(_config, p.InternalName);
+                if (changes.Count > 0)
+                {
+                    if (!_controller.TryApply($"把「{p.Name}」加入收藏夹（移除常驻）", changes, announceInChat: true))
+                        ShowNotice("上一项操作还在执行，请稍候");
+                }
+                else
+                {
+                    _config.Save();
+                }
+            }
             else
+            {
                 GroupPlanner.RemoveFavorite(_config, p.InternalName);
-            _config.Save();
+                _config.Save();
+            }
         }
         ImGui.EndDisabled();
 
         ImGui.SameLine(0f, 10f);
-        ImGui.TextDisabled("显示在快捷操作页，可随时开关");
+        ImGui.TextDisabled("显示在快捷操作页，可随时开关（与常驻互斥）");
     }
 
     /// <summary>合集管理弹窗里的「情景模式」区：勾选加入/取消移出当前插件。</summary>

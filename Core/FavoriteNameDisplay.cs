@@ -4,8 +4,9 @@ using System.Text;
 namespace PluginManager.Core;
 
 /// <summary>
-/// 收藏夹条目的名称显示规则（纯逻辑，便于单元测试）：
-/// 条目宽度固定为 8 个汉字宽；名称放不下时——英文名改用首字母缩写（如 AutoRetainer → AR、auto_retainer_plus → ARP），
+/// 收藏夹 / 常驻条目的名称显示规则（纯逻辑，便于单元测试）：
+/// 条目宽度固定为 8 个汉字宽；名称放不下时——英文名改用首字母缩写并以 "." 分隔
+/// （如 AutoRetainer → A.R、auto_retainer_plus → A.R.P、RotationSolverReborn → R.S.R），
 /// 非英文（含中文等）由界面按宽度省略截断。
 /// </summary>
 public static class FavoriteNameDisplay
@@ -29,7 +30,7 @@ public static class FavoriteNameDisplay
     }
 
     /// <summary>
-    /// 英文名取首字母缩写：按非字母数字分隔成多个词时取每个词的首字母；
+    /// 英文名取首字母缩写并用 "." 连接：按非字母数字分隔成多个词时取每个词的首字母；
     /// 单个词（如驼峰命名 AutoRetainer）取其中的大写字母；都不足两个字母时退回单词首字母（大写）。
     /// 没有任何字母数字时原样返回。
     /// </summary>
@@ -61,22 +62,22 @@ public static class FavoriteNameDisplay
 
         if (words.Count >= 2)
         {
-            var initials = new StringBuilder();
+            var initials = new List<string>(words.Count);
             foreach (var word in words)
-                initials.Append(char.ToUpperInvariant(word[0]));
-            return initials.ToString();
+                initials.Add(char.ToUpperInvariant(word[0]).ToString());
+            return string.Join(".", initials);
         }
 
         var single = words[0];
-        var caps = new StringBuilder();
+        var caps = new List<string>();
         foreach (var ch in single)
         {
             if (ch >= 'A' && ch <= 'Z')
-                caps.Append(ch);
+                caps.Add(ch.ToString());
         }
 
-        if (caps.Length >= 2)
-            return caps.ToString();
+        if (caps.Count >= 2)
+            return string.Join(".", caps);
 
         return single.Substring(0, 1).ToUpperInvariant();
     }
