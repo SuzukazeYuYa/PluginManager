@@ -674,9 +674,8 @@ internal sealed class MainWindow : Window
                 ExecuteGroupOp($"关闭情景模式「{active.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
         }
 
-        // 情景模式区域与「常驻开启」区域之间的分割线。
-        ImGui.Spacing();
-        ImGui.Separator();
+        // 情景模式区域与「常驻开启」区域之间的分割线（上下等距，垂直居中于两组之间）。
+        DrawQuickSectionDivider();
 
         // ---- 常驻开启（纯文字彩色标题，无外框；与上一组之间加大间距；全局唯一列表：始终开启、优先级最高） ----
         ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
@@ -728,10 +727,8 @@ internal sealed class MainWindow : Window
         var favorites = CollectFavoriteEntries();
         if (favorites.Count > 0)
         {
-            // 「常驻开启」区域与「快捷方式」区域之间的分割线。
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
+            // 「常驻开启」区域与「快捷方式」区域之间的分割线（上下等距，垂直居中于两组之间）。
+            DrawQuickSectionDivider();
             var favoriteRowTop = ImGui.GetCursorScreenPos().Y;
             var favoriteTabHeight = DrawSectionTitleTab("快捷方式", Favorite);
             // 标题不显示数量；管理按钮紧跟标题，用排序图标（上下双箭头）表示，不写“管理/取消”文字。
@@ -854,6 +851,17 @@ internal sealed class MainWindow : Window
         ImGui.SetCursorScreenPos(p0);
         ImGui.Dummy(new Vector2(MathF.Ceiling(textSize.X), rowHeight));
         return rowHeight;
+    }
+
+    /// <summary>
+    /// 首页分组交界处的分割线：在分割线上下各留同样的 QuickSectionGapPx 间距，
+    /// 使分割线垂直居中于上一组末尾元素与下一组标题之间（不再紧贴上一组或下一组）。
+    /// </summary>
+    private static void DrawQuickSectionDivider()
+    {
+        ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
+        ImGui.Separator();
+        ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
     }
 
     /// <summary>紧跟上一次绘制项（同一行），按行高把后续项垂直居中放置，用于分区页签标题右侧的附加文字 / 图标。</summary>
