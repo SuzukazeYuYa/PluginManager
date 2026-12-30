@@ -401,12 +401,14 @@ internal sealed class MainWindow : Window
         else
         {
             // 情景按钮统一宽度：按 6 个汉字宽排版；名称超 6 个字符只显示前 4 个 + "..."（悬停看全名）。
-            // 当前激活项不写“当前”文字，改用绿色高亮底板 + 亮白文字作图形化区分；按钮文字在按钮内居中（ImGui 默认）。
+            // 全部采用收藏夹同款“带边框圆角长方形”方案：当前激活项绿色底板 + 亮白文字作图形化区分，文字在按钮内居中。
             var scenarioButtonWidth = ScenarioButtonWidth();
             var lineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
             var hasPrev = false;
+            var normalFill = new Vector4(0.21f, 0.23f, 0.31f, 0.95f);
+            var normalHover = new Vector4(0.26f, 0.29f, 0.39f, 0.98f);
+            var normalActive = new Vector4(0.17f, 0.19f, 0.26f, 0.98f);
 
-            ImGui.BeginDisabled(busy);
             foreach (var g in exclusiveGroups)
             {
                 var isActive = active != null && active.Id == g.Id;
@@ -415,36 +417,33 @@ internal sealed class MainWindow : Window
                 if (hasPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + scenarioButtonWidth <= lineRight)
                     ImGui.SameLine(0f, QuickButtonSpacing);
 
-                if (isActive)
-                {
-                    PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
-                    ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f));
-                }
-
-                if (ImGui.Button($"{text}##pmQuickSwitch_{g.Id}", new Vector2(scenarioButtonWidth, 0f)) && !isActive)
+                var clicked = DrawQuickCardButton(
+                    $"##pmQuickSwitch_{g.Id}",
+                    text,
+                    scenarioButtonWidth,
+                    isActive ? ButtonOn : normalFill,
+                    isActive ? ButtonOnHovered : normalHover,
+                    isActive ? ButtonOnActive : normalActive,
+                    !busy);
+                if (clicked && !isActive)
                     ExecuteGroupOp($"切换到情景模式「{g.Name}」", () => GroupPlanner.SwitchExclusive(_config, g.Id));
-
-                if (isActive)
-                {
-                    ImGui.PopStyleColor();
-                    PopButtonColors();
-                }
 
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui.SetTooltip(isActive ? $"当前情景：{g.Name}" : g.Name);
 
                 hasPrev = true;
             }
-            ImGui.EndDisabled();
 
-            // 「关闭当前情景」单独一行，放在情景模式区域最下面（文字在按钮内居中）。
+            // 「关闭当前情景」单独一行，放在情景模式区域最下面，同样是收藏夹同款带边框圆角按钮（文字居中）。
             ImGui.Spacing();
-            ImGui.BeginDisabled(active == null || busy);
-            PushButtonColors(ButtonOff, ButtonOffHovered, ButtonOffActive);
-            if (ImGui.Button("关闭当前情景##pmQuickDeactivate", new Vector2(QuickButtonWidth("关闭当前情景"), 0f)) && active != null)
+            if (DrawQuickCardButton(
+                    "##pmQuickDeactivate",
+                    "关闭当前情景",
+                    QuickButtonWidth("关闭当前情景"),
+                    ButtonOff, ButtonOffHovered, ButtonOffActive,
+                    active != null && !busy)
+                && active != null)
                 ExecuteGroupOp($"关闭情景模式「{active.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
-            PopButtonColors();
-            ImGui.EndDisabled();
         }
 
         // ---- 常驻（统一页签风格标题；全局唯一列表：始终开启、优先级最高；无开关，条目左对齐自动换行，文字在条目内居中） ----
@@ -537,6 +536,43 @@ internal sealed class MainWindow : Window
 
         // 快捷操作页内容总高度 → 动态更新窗口最小高度，保证全部元素完整显示。
         UpdateQuickTabMinHeight(ImGui.GetCursorPosY());
+    }
+
+    /// <summary>
+    /// 快捷操作页统一的“收藏夹同款”按钮/条目底板：带边框圆角长方形（6px 圆角、1px 浅色描边）+ 内部水平/垂直居中文字。
+    /// 情景模式按钮与「关闭当前情景」按钮走这里，与收藏夹、常驻条目的圆角底板保持同一视觉风格；
+    /// 命中用 InvisibleButton（不依赖 ImGui 默认方形按钮框），禁用时整体压暗。
+    /// </summary>
+    private static bool DrawQuickCardButton(string id, string label, float width, Vector4 fill, Vector4 fillHovered, Vector4 fillActive, bool enabled)
+    {
+        const float height = FavoriteChipHeight;
+        const float rounding = 6f;
+        var p0 = ImGui.GetCursorScreenPos();
+        var size = new Vector2(width, height);
+        ImGui.InvisibleButton(id, size);
+        var hovered = enabled && ImGui.IsItemHovered();
+        var held = enabled && ImGui.IsItemActive();
+        var clicked = enabled && ImGui.IsItemClicked();
+
+        var bg = held ? fillActive : hovered ? fillHovered : fill;
+        var text = new Vector4(0.90f, 0.92f, 0.96f, 1f);
+        var border = new Vector4(1f, 1f, 1f, hovered || held ? 0.22f : 0.10f);
+        if (!enabled)
+        {
+            bg.W *= 0.5f;
+            text.W *= 0.5f;
+            border.W *= 0.5f;
+        }
+
+        var drawList = ImGui.GetWindowDrawList();
+        drawList.AddRectFilled(p0, p0 + size, ImGui.GetColorU32(bg), rounding);
+        drawList.AddRect(p0, p0 + size, ImGui.GetColorU32(border), rounding);
+        var textSize = ImGui.CalcTextSize(label);
+        drawList.AddText(
+            p0 + new Vector2(MathF.Round((width - textSize.X) * 0.5f), MathF.Round((height - textSize.Y) * 0.5f)),
+            ImGui.GetColorU32(text),
+            label);
+        return clicked;
     }
 
     /// <summary>
