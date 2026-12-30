@@ -37,7 +37,7 @@ internal sealed class MainWindow : Window
     // 首页常驻条目管理模式下右侧删除图标按钮的尺寸
     private const float PersistentChipDeleteSize = 16f;
 
-    // 首页快捷方式 / 常驻条目内「打开插件设置/主页」齿轮图标按钮的尺寸（与名称区间距 6px）
+    // 首页快捷方式 / 常驻条目内「打开插件设置/主页」外链图标按钮的尺寸（与名称区间距 6px）
     private const float OpenUiButtonSize = 18f;
 
     private static readonly Vector4 Accent = new(0.55f, 0.75f, 1.00f, 1f);
@@ -751,7 +751,7 @@ internal sealed class MainWindow : Window
     private static float PersistentChipWidth() =>
         (GridContentWidth() - QuickButtonSpacing * (PersistentColumns - 1)) / PersistentColumns;
 
-    /// <summary>常驻条目名称栏可用宽度 = 条目宽 − 内边距/图标/间距/齿轮按钮（管理模式再扣删除叉号）后的剩余宽度，随字体缩放。</summary>
+    /// <summary>常驻条目名称栏可用宽度 = 条目宽 − 内边距/图标/间距/外链按钮（管理模式再扣删除叉号）后的剩余宽度，随字体缩放。</summary>
     private static float PersistentNameMaxWidth(bool manageMode) =>
         MathF.Max(20f, PersistentChipWidth()
             - (FavoriteChipPadding * 2f + FavoriteIconSize + 6f + 6f + OpenUiButtonSize
@@ -881,7 +881,7 @@ internal sealed class MainWindow : Window
         var namePos = p0 + new Vector2(FavoriteChipPadding + FavoriteIconSize + 6f, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
         drawList.AddText(namePos, ImGui.GetColorU32(isOn ? new Vector4(0.96f, 0.97f, 1f, 1f) : new Vector4(0.74f, 0.78f, 0.86f, 1f)), nameText);
 
-        // 齿轮图形按钮：打开该插件的设置/主页（管理模式下只绘制压暗图标，不参与点击，避免与整块拖拽冲突）
+        // 外链图形按钮：打开该插件的设置/主页（管理模式下只绘制压暗图标，不参与点击，避免与整块拖拽冲突）
         DrawOpenPluginUiButton(p, p0 + FavoriteOpenUiButtonOffset(width, height), !manageMode);
 
         var switchPos = p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth, MathF.Round((height - FavoriteSwitchHeight) * 0.5f));
@@ -935,7 +935,7 @@ internal sealed class MainWindow : Window
             }
         }
 
-        // 名称被缩写或截断时，悬停名称区域显示完整名称（开关/齿轮按钮区域的提示由控件自己给出）。
+        // 名称被缩写或截断时，悬停名称区域显示完整名称（开关/外链按钮区域的提示由控件自己给出）。
         var nameAreaRight = FavoriteChipPadding + FavoriteIconSize + 6f + FavoriteNameMaxWidth();
         if (nameText != p.Name && ImGui.IsMouseHoveringRect(p0, p0 + new Vector2(nameAreaRight, height)))
             ImGui.SetTooltip(p.Name);
@@ -981,7 +981,7 @@ internal sealed class MainWindow : Window
                 ImGui.GetColorU32(new Vector4(0.85f, 0.90f, 1f, 1f)), initial);
         }
 
-        // 名称：在常驻条目内水平居中（整条居中；过长可能压到左侧图标或右侧齿轮/删除按钮时，限制在图标与按钮之间的名称区域内）
+        // 名称：在常驻条目内水平居中（整条居中；过长可能压到左侧图标或右侧外链/删除按钮时，限制在图标与按钮之间的名称区域内）
         var openOffset = PersistentOpenUiButtonOffset(width, height, manageMode);
         var textAreaLeft = FavoriteChipPadding + FavoriteIconSize + 6f;
         var textAreaRight = openOffset.X - 6f;
@@ -991,7 +991,7 @@ internal sealed class MainWindow : Window
         var namePos = p0 + new Vector2(nameX, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
         drawList.AddText(namePos, ImGui.GetColorU32(new Vector4(0.96f, 0.97f, 1f, 1f)), nameText);
 
-        // 齿轮图形按钮：打开该插件的设置/主页（常驻条目管理模式也保持可点，删除叉号在其右侧）
+        // 外链图形按钮：打开该插件的设置/主页（常驻条目管理模式也保持可点，删除叉号在其右侧）
         DrawOpenPluginUiButton(p, p0 + openOffset, true);
 
         if (manageMode)
@@ -1016,8 +1016,8 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 首页快捷方式 / 常驻条目内的齿轮图形按钮：打开该插件的设置界面（优先）或主页。
-    /// 非交互模式只画压暗的齿轮（快捷方式拖拽管理时不影响整块拖拽）；交互模式点击调用控制器 TryOpenPluginUi。
+    /// 首页快捷方式 / 常驻条目内的外链图形按钮：打开该插件的设置界面（优先）或主页。
+    /// 非交互模式只画压暗的外链（快捷方式拖拽管理时不影响整块拖拽）；交互模式点击调用控制器 TryOpenPluginUi。
     /// </summary>
     private void DrawOpenPluginUiButton(PluginEntry p, Vector2 pos, bool interactive)
     {
@@ -1043,15 +1043,19 @@ internal sealed class MainWindow : Window
                 ? new Vector4(1f, 1f, 1f, 1f)
                 : new Vector4(0.78f, 0.84f, 0.96f, 1f));
 
-        // 齿轮：中心圆环 + 8 个齿（自绘，不依赖字体字形）
-        var center = pos + new Vector2(size.X * 0.5f, size.Y * 0.5f);
-        drawList.AddCircle(center, 3.1f, color, 16, 1.4f);
-        for (var i = 0; i < 8; i++)
-        {
-            var angle = i * MathF.PI / 4f;
-            var dir = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
-            drawList.AddLine(center + dir * 4.2f, center + dir * 6.0f, color, 1.5f);
-        }
+        // 外链 / 打开页面图标（参考原生“打开主页”样式：方框右上角开口 + 指向右上的箭头，自绘不依赖字体字形）
+        var x0 = pos.X + 3.4f;
+        var y0 = pos.Y + 5.6f;
+        var x1 = pos.X + 12.0f;
+        var y1 = pos.Y + 14.2f;
+        drawList.AddLine(new Vector2(x0, y0), new Vector2(x0, y1), color, 1.6f);
+        drawList.AddLine(new Vector2(x0, y1), new Vector2(x1, y1), color, 1.6f);
+        drawList.AddLine(new Vector2(x1, y1), new Vector2(x1, y0 + 3.2f), color, 1.6f);
+        drawList.AddLine(new Vector2(x0, y0), new Vector2(x0 + 3.4f, y0), color, 1.6f);
+        var arrowTip = new Vector2(pos.X + 14.2f, pos.Y + 3.8f);
+        drawList.AddLine(new Vector2(pos.X + 8.8f, pos.Y + 9.2f), arrowTip, color, 1.7f);
+        drawList.AddLine(arrowTip, new Vector2(pos.X + 9.6f, arrowTip.Y), color, 1.7f);
+        drawList.AddLine(arrowTip, new Vector2(arrowTip.X, pos.Y + 8.4f), color, 1.7f);
 
         if (hovered)
             ImGui.SetTooltip(!p.IsLoaded ? "插件未加载，无法打开设置/主页" : "打开插件设置/主页");
