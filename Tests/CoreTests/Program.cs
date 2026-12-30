@@ -491,6 +491,13 @@ internal static class Program
         Check("名称显示：连字符分词（vnavmesh-helper → V.H）", FavoriteNameDisplay.AbbreviateEnglish("vnavmesh-helper") == "V.H");
         Check("名称显示：单个全小写单词退回首字母大写（vnavmesh → V）", FavoriteNameDisplay.AbbreviateEnglish("vnavmesh") == "V");
         Check("名称显示：只有首字母大写且无 camel（Penumbra → P）", FavoriteNameDisplay.AbbreviateEnglish("Penumbra") == "P");
+        Check("名称显示：连续大写缩写整体保留（EdgeTTS.Dalamud → E.TTS.D）", FavoriteNameDisplay.AbbreviateEnglish("EdgeTTS.Dalamud") == "E.TTS.D");
+        Check("名称显示：驼峰中的连续大写缩写（EdgeTTS → E.TTS、HTTPRequest → HTTP.R）",
+            FavoriteNameDisplay.AbbreviateEnglish("EdgeTTS") == "E.TTS"
+            && FavoriteNameDisplay.AbbreviateEnglish("HTTPRequest") == "HTTP.R");
+        Check("名称显示：所有格 's 不计入缩写（Rikuduo's Gadget → R.G）",
+            FavoriteNameDisplay.AbbreviateEnglish("Rikuduo's Gadget") == "R.G"
+            && FavoriteNameDisplay.AbbreviateEnglish("Rikuduo\u2019s Gadget") == "R.G");
         Check("名称显示：无字母数字时原样返回", FavoriteNameDisplay.AbbreviateEnglish("!!!") == "!!!");
     }
 
