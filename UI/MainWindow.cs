@@ -18,9 +18,10 @@ internal sealed class MainWindow : Window
     private const long AutoRefreshIntervalMs = 1000;
     private const float QuickButtonSpacing = 8f;
     private const float QuickSectionDividerBandPx = 8f; // 分组交界分割线占用的垂直间隔带高度（线画在间隔带正中，上下等距且紧凑）
-    private const int MinFavoriteColumns = 4;
-    private const int ScenarioColumns = 7;
-    private const int PersistentColumns = 5;
+    private const int GridBaseColumns = 3; // 锁定窗口宽度/内容区宽度的基准列数（3 个基准快捷方式条目 + 2 个间距 + 左右内边距）
+    private const int FavoriteColumns = 3;
+    private const int ScenarioColumns = 5;
+    private const int PersistentColumns = 4;
     private const float PluginIconSize = 46f;
     private const float SwitchWidth = 42f;
     private const float SwitchHeight = 22f;
@@ -171,11 +172,12 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 首页三行子项共用的内容区宽度：4 个快捷方式条目 + 3 个间距（默认字体 4×240+3×8 = 984px）。
-    /// 情景模式 7 列、常驻 5 列、快捷方式 4 列的条目宽度都由这个宽度反算，三行左右边缘完全对齐。
+    /// 首页三行子项共用的内容区宽度：按「3 个基准快捷方式条目 + 2 个间距」计算（默认字体 3×240+2×8 = 736px），
+    /// 窗口总宽 = 内容区宽度 + 左右内边距（默认 736+16 = 752px，即以前 3 个快捷方式 + 边缘的宽度）。
+    /// 情景模式 5 列、常驻开启 4 列、快捷方式 3 列的条目宽度都由这个宽度反算，三行整体宽度一致、左右边缘完全对齐。
     /// </summary>
     private static float GridContentWidth() =>
-        FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1);
+        FavoriteChipWidth() * GridBaseColumns + QuickButtonSpacing * (GridBaseColumns - 1);
 
     /// <summary>
     /// 窗口锁定宽度（ImGui 实际像素）：4 个快捷方式条目宽度 + 3 个条目间距 + 窗口左右内边距。
@@ -674,8 +676,8 @@ internal sealed class MainWindow : Window
             {
                 ImGui.Spacing();
                 // 情景模式打开的插件列表沿用常驻开启条目样式，每行 4 个，4 列宽度按（内容区宽度 − 3 个间距）÷ 4 反算后每项再减 6px
-                // （默认字体 240 − 6 = 234px），4 个条目加间距的网格块居中显示，左右各留 12px 空白。
-                var openedChipWidth = FavoriteChipWidth() - 6f;
+                // （默认字体 178 − 6 = 172px），4 个条目加间距的网格块居中显示，左右各留 12px 空白。
+                var openedChipWidth = (GridContentWidth() - QuickButtonSpacing * 3f) / 4f - 6f;
                 var openedContentLeftX = ImGui.GetCursorScreenPos().X;
                 var openedContentWidth = GridContentWidth();
 
@@ -777,12 +779,12 @@ internal sealed class MainWindow : Window
             ImGui.Spacing();
 
             // 快捷方式条目：固定 4 列网格，4 个条目 + 3 个间距正好等于内容区宽度（与情景 7 列、常驻 5 列左右边缘对齐）。
-            var itemWidth = FavoriteChipWidth();
+            var itemWidth = FavoriteItemWidth();
             var rowLeftX = ImGui.GetCursorScreenPos().X;
             var rowY = ImGui.GetCursorScreenPos().Y;
             for (var i = 0; i < favorites.Count; i++)
             {
-                var col = i % MinFavoriteColumns;
+                var col = i % FavoriteColumns;
                 if (i > 0 && col == 0)
                     rowY = ImGui.GetCursorScreenPos().Y;
                 ImGui.SetCursorScreenPos(new Vector2(rowLeftX + col * (itemWidth + QuickButtonSpacing), rowY));
@@ -881,11 +883,20 @@ internal sealed class MainWindow : Window
     /// <summary>快捷方式名称栏固定宽度 = 8 个汉字宽（按当前字体实际像素计算，字体缩放时同步变化）。</summary>
     private static float FavoriteNameMaxWidth() => ImGui.CalcTextSize("汉").X * FavoriteNameDisplay.MaxFullWidthCharacters;
 
-    /// <summary>快捷方式条目固定宽度：内边距 + 图标 + 间距 + 8 个汉字宽的名称栏 + 间距 + 打开设置/主页按钮 + 间距 + 图形开关 + 内边距。</summary>
+    /// <summary>快捷方式基准条目宽度（窗口宽度基准）：内边距 + 图标 + 间距 + 8 个汉字宽的名称栏 + 间距 + 打开设置/主页按钮 + 间距 + 图形开关 + 内边距。</summary>
     private static float FavoriteChipWidth() =>
         FavoriteChipPadding * 2f + FavoriteIconSize + 6f + FavoriteNameMaxWidth() + 6f + OpenUiButtonSize + 8f + FavoriteSwitchWidth;
 
-    /// <summary>常驻条目固定宽度：按「5 个条目 + 4 个间距 = 内容区宽度」反算（默认字体 (984-32)/5 = 190.4px），5 个恰好铺满一行。</summary>
+    /// <summary>快捷方式实际条目宽度：按「3 个条目 + 2 个间距 = 内容区宽度」反算（默认字体 (736-16)/3 = 240px），3 个恰好铺满一行。</summary>
+    private static float FavoriteItemWidth() =>
+        (GridContentWidth() - QuickButtonSpacing * (FavoriteColumns - 1)) / FavoriteColumns;
+
+    /// <summary>快捷方式条目名称栏可用宽度 = 实际条目宽 − 内边距/图标/间距/外链按钮/间距/开关后的剩余宽度，随字体缩放。</summary>
+    private static float FavoriteItemNameMaxWidth() =>
+        MathF.Max(20f, FavoriteItemWidth()
+            - (FavoriteChipPadding * 2f + FavoriteIconSize + 6f + 6f + OpenUiButtonSize + 8f + FavoriteSwitchWidth));
+
+    /// <summary>常驻条目固定宽度：按「4 个条目 + 3 个间距 = 内容区宽度」反算（默认字体 (736-24)/4 = 178px），4 个恰好铺满一行。</summary>
     private static float PersistentChipWidth() =>
         (GridContentWidth() - QuickButtonSpacing * (PersistentColumns - 1)) / PersistentColumns;
 
@@ -913,7 +924,7 @@ internal sealed class MainWindow : Window
         return FitText(name, maxWidth);
     }
 
-    private static string FavoriteDisplayName(string name) => ChipDisplayName(name, FavoriteNameMaxWidth());
+    private static string FavoriteDisplayName(string name) => ChipDisplayName(name, FavoriteItemNameMaxWidth());
 
     /// <summary>按配置顺序收集「已安装且非自身」的常驻插件（未安装的常驻项不显示）。</summary>
     private List<PluginEntry> CollectPersistentEntries()
@@ -989,9 +1000,9 @@ internal sealed class MainWindow : Window
         var isOn = p.IsChecked;
         var canToggle = !manageMode && !busy && !locked && !p.IsBusyState;
 
-        // 条目固定宽度（8 个汉字宽的名称栏）；放不下时英文名显示为首字母缩写，其它省略截断。
+        // 条目宽度按 3 列反算（默认约 322.67px），名称栏占用剩余宽度；放不下时英文名显示为首字母缩写，其它省略截断。
         var nameText = FavoriteDisplayName(p.Name);
-        var width = FavoriteChipWidth();
+        var width = FavoriteItemWidth();
         const float height = FavoriteChipHeight;
         var size = new Vector2(width, height);
         var p0 = ImGui.GetCursorScreenPos();
@@ -2572,8 +2583,8 @@ internal sealed class MainWindow : Window
     private static float QuickButtonWidth(string text) => ImGui.CalcTextSize(text).X + 28f;
 
     /// <summary>
-    /// 首页情景模式按钮的统一宽度：按「7 个按钮 + 6 个间距 = 内容区宽度」反算（默认字体 (984-48)/7 ≈ 133.7px），
-    /// 7 个按钮恰好铺满一行并与常驻 5 列、快捷方式 4 列的左右边缘对齐；宽度随字体缩放同步变化。
+    /// 首页情景模式按钮的统一宽度：按「5 个按钮 + 4 个间距 = 内容区宽度」反算（默认字体 (736-32)/5 = 140.8px），
+    /// 5 个按钮恰好铺满一行并与常驻开启 4 列、快捷方式 3 列的左右边缘对齐；宽度随字体缩放同步变化。
     /// </summary>
     private static float ScenarioButtonWidth() =>
         (GridContentWidth() - QuickButtonSpacing * (ScenarioColumns - 1)) / ScenarioColumns;
