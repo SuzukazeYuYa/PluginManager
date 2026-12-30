@@ -74,6 +74,9 @@ internal sealed class MainWindow : Window
     private bool _favoriteManageMode;
     private int _dragFavoriteIndex = -1;
 
+    // ---- 窗口最小尺寸（首次绘制时按 3 列收藏夹宽度动态计算） ----
+    private bool _minWindowApplied;
+
     // ---- 从原生合集导入弹窗 ----
     private bool _openImportModal;
     private GroupType _importKind = GroupType.Persistent;
@@ -87,12 +90,12 @@ internal sealed class MainWindow : Window
         _config = config;
         _controller = controller;
 
-        // 窗口默认与最小尺寸都收紧到紧凑大小（约 690×456，对应设计稿红框）；需要更大时可自由拉大，最大不限制到屏幕。
-        Size = new Vector2(690, 456);
+        // 紧凑默认尺寸；最小宽度在首次绘制时按「3 列收藏夹略多一点」用实际字体宽度动态计算（见 ApplyInitialWindowMetrics）。
+        Size = new Vector2(720, 456);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(690, 456),
+            MinimumSize = new Vector2(720, 456),
             MaximumSize = new Vector2(4096, 2160),
         };
     }
@@ -107,8 +110,29 @@ internal sealed class MainWindow : Window
         ResetRenameState();
     }
 
+    /// <summary>
+    /// 首次绘制时按实际字体计算窗口最小宽度：略大于 3 列收藏夹条目并排
+    /// （3×收藏条目固定宽 + 2 个间距 + 窗口左右内边距 + 预留竖向滚动条 + 少量余量），默认尺寸同步收紧到这个宽度。
+    /// </summary>
+    private void ApplyInitialWindowMetrics()
+    {
+        _minWindowApplied = true;
+        var minWidth = MathF.Ceiling(FavoriteChipWidth() * 3f + QuickButtonSpacing * 2f + 16f + 14f + 12f);
+        var minHeight = 456f;
+
+        SizeConstraints = new WindowSizeConstraints
+        {
+            MinimumSize = new Vector2(minWidth, minHeight),
+            MaximumSize = new Vector2(4096f, 2160f),
+        };
+        Size = new Vector2(minWidth, minHeight);
+    }
+
     public override void Draw()
     {
+        if (!_minWindowApplied)
+            ApplyInitialWindowMetrics();
+
         AutoRefresh();
         DrawHeader();
 
@@ -143,22 +167,19 @@ internal sealed class MainWindow : Window
 
     private void DrawHeader()
     {
-        // 统计不含管理器自身（自身不在插件列表中显示）。
+        // 统计不含管理器自身（自身不在插件列表中显示）；不再在这里写「当前情景」（属于情景页签/快捷操作页）。
         var plugins = _controller.Plugins.Where(p => !p.IsSelf).ToList();
         var installed = plugins.Count;
         var want = plugins.Count(p => p.WantEnabled);
         var loaded = plugins.Count(p => p.IsLoaded);
-        var active = GroupPlanner.GetActiveExclusive(_config);
 
         var busy = _controller.IsBusy;
-
-        ImGui.TextColored(Accent, "卫月插件管理器");
-        ImGui.SameLine(0f, 12f);
-
-        // 右侧保留「刷新」按钮（以及忙碌时的“处理中…”）的宽度，统计文字按剩余宽度截断。
         var busyText = "处理中…";
-        var reserve = 64f + 10f + (busy ? ImGui.CalcTextSize(busyText).X + 10f : 0f);
-        var stats = $"已安装 {installed} · 已开启 {want} · 运行中 {loaded} · 当前情景：{active?.Name ?? "无"}";
+
+        // 窗口标题栏已有「卫月插件管理器」，这里不再重复写名称，只显示统计行。
+        // 忙碌时在右侧显示「处理中…」；统计文字按剩余宽度截断（悬停看全文）。刷新按钮已移到「插件列表」页签工具条。
+        var reserve = busy ? ImGui.CalcTextSize(busyText).X + 10f : 0f;
+        var stats = $"已安装 {installed} · 已开启 {want} · 运行中 {loaded}";
         var statsMaxWidth = Math.Max(120f, ImGui.GetContentRegionAvail().X - reserve);
         ImGui.TextDisabled(FitText(stats, statsMaxWidth));
         if (ImGui.IsItemHovered() && ImGui.CalcTextSize(stats).X > statsMaxWidth)
@@ -166,18 +187,9 @@ internal sealed class MainWindow : Window
 
         if (busy)
         {
-            ImGui.SameLine(0f, 10f);
+            SameLineRight(ImGui.CalcTextSize(busyText).X);
             ImGui.TextColored(Yellow, busyText);
         }
-
-        SameLineRight(64f);
-        ImGui.BeginDisabled(busy);
-        if (ImGui.Button("刷新##pmRefresh", new Vector2(60f, 0f)))
-        {
-            _controller.Refresh();
-            _lastScanAt = Environment.TickCount64;
-        }
-        ImGui.EndDisabled();
     }
 
     private void DrawTabs()
@@ -277,53 +289,6 @@ internal sealed class MainWindow : Window
         var persistentGroups = _config.Groups.Where(g => g.Type == GroupType.Persistent).ToList();
         var active = GroupPlanner.GetActiveExclusive(_config);
 
-        // ---- 收藏夹（全局唯一的特殊合集；没有已安装的收藏插件时整段不显示） ----
-        var favorites = CollectFavoriteEntries();
-
-        if (favorites.Count > 0)
-        {
-            ImGui.TextColored(Favorite, "收藏夹");
-            ImGui.SameLine(0f, 10f);
-            ImGui.TextDisabled($"{favorites.Count} 个");
-
-            // 管理按钮：点击进入/退出拖动排序模式（管理 ⇄ 取消）。
-            SameLineRight(56f);
-            if (ImGui.Button(_favoriteManageMode ? "取消##pmFavManage" : "管理##pmFavManage", new Vector2(52f, 0f)))
-            {
-                _favoriteManageMode = !_favoriteManageMode;
-                _dragFavoriteIndex = -1;
-            }
-
-            ImGui.Separator();
-
-            if (_favoriteManageMode)
-            {
-                ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-                ImGui.TextWrapped("按住收藏条目拖到另一个条目上即可调整顺序；点击「取消」结束拖动调整。");
-                ImGui.PopStyleColor();
-            }
-
-            var favoriteLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
-            var hasFavoritePrev = false;
-            for (var i = 0; i < favorites.Count; i++)
-            {
-                var entry = favorites[i];
-                var itemWidth = FavoriteChipWidth();
-                if (hasFavoritePrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + itemWidth <= favoriteLineRight)
-                    ImGui.SameLine(0f, QuickButtonSpacing);
-
-                DrawFavoriteItem(entry, busy, i, _favoriteManageMode);
-                hasFavoritePrev = true;
-            }
-
-            ImGui.Spacing();
-        }
-        else
-        {
-            _favoriteManageMode = false;
-            _dragFavoriteIndex = -1;
-        }
-
         // ---- 情景模式 ----
         ImGui.TextColored(Accent, "情景模式");
         ImGui.SameLine(0f, 10f);
@@ -371,17 +336,15 @@ internal sealed class MainWindow : Window
 
                 hasPrev = true;
             }
+            ImGui.EndDisabled();
 
-            var closeWidth = QuickButtonWidth("关闭当前情景");
-            if (hasPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + closeWidth <= lineRight)
-                ImGui.SameLine(0f, QuickButtonSpacing);
-
-            ImGui.BeginDisabled(active == null);
+            // 「关闭当前情景」单独一行，放在情景模式区域最下面。
+            ImGui.Spacing();
+            ImGui.BeginDisabled(active == null || busy);
             PushButtonColors(ButtonOff, ButtonOffHovered, ButtonOffActive);
-            if (ImGui.Button("关闭当前情景##pmQuickDeactivate", new Vector2(closeWidth, 0f)) && active != null)
+            if (ImGui.Button("关闭当前情景##pmQuickDeactivate", new Vector2(QuickButtonWidth("关闭当前情景"), 0f)) && active != null)
                 ExecuteGroupOp($"关闭情景模式「{active.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
             PopButtonColors();
-            ImGui.EndDisabled();
             ImGui.EndDisabled();
 
             ImGui.Spacing();
@@ -400,51 +363,97 @@ internal sealed class MainWindow : Window
         if (persistentGroups.Count == 0)
         {
             ImGui.TextDisabled("还没有常驻集合。到「常驻集合」页新建并把插件加入后，这里可以一键开启/关闭整个集合。");
-            return;
+        }
+        else
+        {
+            // 与情景模式一致：做成一排可自动换行的按钮，不再做成列表/表格。
+            // 已开启的常驻集合按钮用绿色高亮并带“已开启 · ”前缀，点击即切换开启/关闭整个集合。
+            var persistentLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+            var hasPersistentPrev = false;
+
+            ImGui.BeginDisabled(busy);
+            foreach (var g in persistentGroups)
+            {
+                var isOn = g.Enabled;
+                var text = isOn ? $"已开启 · {g.Name}" : g.Name;
+                var buttonWidth = QuickButtonWidth(text);
+
+                if (hasPersistentPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + buttonWidth <= persistentLineRight)
+                    ImGui.SameLine(0f, QuickButtonSpacing);
+
+                if (isOn)
+                    PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
+
+                if (ImGui.Button($"{text}##pmQuickToggle_{g.Id}", new Vector2(buttonWidth, 0f)))
+                {
+                    if (isOn)
+                        ExecuteGroupOp($"关闭常驻集合「{g.Name}」", () => GroupPlanner.DisablePersistent(_config, g.Id));
+                    else
+                        ExecuteGroupOp($"开启常驻集合「{g.Name}」", () => GroupPlanner.EnablePersistent(_config, g.Id));
+                }
+
+                if (isOn)
+                    PopButtonColors();
+
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.SetTooltip(isOn
+                        ? $"点击关闭常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）"
+                        : $"点击开启常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）");
+
+                hasPersistentPrev = true;
+            }
+            ImGui.EndDisabled();
+
+            ImGui.Spacing();
+            ImGui.PushStyleColor(ImGuiCol.Text, Dim);
+            ImGui.TextWrapped("点击按钮即开启/关闭整个常驻集合：常驻集合开启期间其中插件一直保持开启；多个集合同持有一个插件时，需要全部关闭该插件才会关闭。");
+            ImGui.PopStyleColor();
         }
 
-        // 与情景模式一致：做成一排可自动换行的按钮，不再做成列表/表格。
-        // 已开启的常驻集合按钮用绿色高亮并带“已开启 · ”前缀，点击即切换开启/关闭整个集合。
-        var persistentLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
-        var hasPersistentPrev = false;
-
-        ImGui.BeginDisabled(busy);
-        foreach (var g in persistentGroups)
+        // ---- 收藏夹（全局唯一的特殊合集；放在首页最下面；没有已安装的收藏插件时整段不显示） ----
+        var favorites = CollectFavoriteEntries();
+        if (favorites.Count > 0)
         {
-            var isOn = g.Enabled;
-            var text = isOn ? $"已开启 · {g.Name}" : g.Name;
-            var buttonWidth = QuickButtonWidth(text);
+            ImGui.Spacing();
+            ImGui.TextColored(Favorite, "收藏夹");
+            ImGui.SameLine(0f, 10f);
+            ImGui.TextDisabled($"{favorites.Count} 个");
 
-            if (hasPersistentPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + buttonWidth <= persistentLineRight)
-                ImGui.SameLine(0f, QuickButtonSpacing);
-
-            if (isOn)
-                PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
-
-            if (ImGui.Button($"{text}##pmQuickToggle_{g.Id}", new Vector2(buttonWidth, 0f)))
+            // 管理按钮：点击进入/退出拖动排序模式（管理 ⇄ 取消）。
+            SameLineRight(56f);
+            if (ImGui.Button(_favoriteManageMode ? "取消##pmFavManage" : "管理##pmFavManage", new Vector2(52f, 0f)))
             {
-                if (isOn)
-                    ExecuteGroupOp($"关闭常驻集合「{g.Name}」", () => GroupPlanner.DisablePersistent(_config, g.Id));
-                else
-                    ExecuteGroupOp($"开启常驻集合「{g.Name}」", () => GroupPlanner.EnablePersistent(_config, g.Id));
+                _favoriteManageMode = !_favoriteManageMode;
+                _dragFavoriteIndex = -1;
             }
 
-            if (isOn)
-                PopButtonColors();
+            ImGui.Separator();
 
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(isOn
-                    ? $"点击关闭常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）"
-                    : $"点击开启常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）");
+            if (_favoriteManageMode)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Text, Dim);
+                ImGui.TextWrapped("按住收藏条目拖到另一个条目上即可调整顺序；点击「取消」结束拖动调整。");
+                ImGui.PopStyleColor();
+            }
 
-            hasPersistentPrev = true;
+            var favoriteLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+            var hasFavoritePrev = false;
+            for (var i = 0; i < favorites.Count; i++)
+            {
+                var entry = favorites[i];
+                var itemWidth = FavoriteChipWidth();
+                if (hasFavoritePrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + itemWidth <= favoriteLineRight)
+                    ImGui.SameLine(0f, QuickButtonSpacing);
+
+                DrawFavoriteItem(entry, busy, i, _favoriteManageMode);
+                hasFavoritePrev = true;
+            }
         }
-        ImGui.EndDisabled();
-
-        ImGui.Spacing();
-        ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-        ImGui.TextWrapped("点击按钮即开启/关闭整个常驻集合：常驻集合开启期间其中插件一直保持开启；多个集合同持有一个插件时，需要全部关闭该插件才会关闭。");
-        ImGui.PopStyleColor();
+        else
+        {
+            _favoriteManageMode = false;
+            _dragFavoriteIndex = -1;
+        }
     }
 
     /// <summary>收藏夹名称栏固定宽度 = 8 个汉字宽（按当前字体实际像素计算，字体缩放时同步变化）。</summary>
@@ -650,9 +659,20 @@ internal sealed class MainWindow : Window
         ImGui.SetNextItemWidth(150f);
         ImGui.Combo("##pmFilter", ref _filterIndex, _filterLabels, _filterLabels.Length);
 
-        SameLineRight(150f);
+        // 「刷新」按钮放在插件列表页签的工具条右侧（重新扫描已安装插件快照）。
+        var countText = $"显示 {filtered.Count} / {all.Count}";
+        SameLineRight(64f + 10f + ImGui.CalcTextSize(countText).X);
         ImGui.AlignTextToFramePadding();
-        ImGui.TextDisabled($"显示 {filtered.Count} / {all.Count}");
+        ImGui.TextDisabled(countText);
+
+        SameLineRight(64f);
+        ImGui.BeginDisabled(_controller.IsBusy);
+        if (ImGui.Button("刷新##pmPluginRefresh", new Vector2(60f, 0f)))
+        {
+            _controller.Refresh();
+            _lastScanAt = Environment.TickCount64;
+        }
+        ImGui.EndDisabled();
 
         ImGui.Spacing();
 
