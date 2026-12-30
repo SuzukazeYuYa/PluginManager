@@ -437,13 +437,10 @@ internal sealed class MainWindow : Window
             ImGui.SetCursorScreenPos(new Vector2(closeRowLeftX + MathF.Max(0f, (closeRowAvail - closeWidth) * 0.5f), closeRowY));
             ImGui.BeginDisabled(active == null || busy);
             PushButtonColors(ButtonOff, ButtonOffHovered, ButtonOffActive);
-            if (ImGui.Button("关闭当前情景##pmQuickDeactivate", new Vector2(closeWidth, 0f)) && active != null)
+            if (            ImGui.Button("关闭当前情景##pmQuickDeactivate", new Vector2(closeWidth, 0f)) && active != null)
                 ExecuteGroupOp($"关闭情景模式「{active.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
             PopButtonColors();
             ImGui.EndDisabled();
-
-            ImGui.Spacing();
-            ImGui.TextWrapped("点击情景即切换：开启该情景的成员，关闭其他互斥集合独有的插件；切换前后都有的插件不动；常驻插件不会被关闭。");
         }
 
         // ---- 常驻（统一页签风格标题；全局唯一列表：始终开启、优先级最高；无开关，条目水平居中显示） ----
