@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using PluginManager.Core;
 using PluginManager.Runtime;
@@ -80,13 +81,17 @@ internal sealed class MainWindow : Window
     // ---- 常驻管理（开启后显示移除按钮，可把插件移出常驻） ----
     private bool _persistentManageMode;
 
-    // ---- 窗口最小尺寸（宽度按 4 个收藏夹条目并排再多一点；高度按快捷操作页全部内容动态计算） ----
+    // ---- 窗口最小尺寸（X=宽度：4 个收藏夹条目并排再多一点；Y=高度：按快捷操作页全部内容动态计算） ----
+    // 注意：Dalamud 的 Window.Size / SizeConstraints 以“未缩放单位”传入，WindowHost 会用 ImGuiHelpers.GlobalScale 乘一次；
+    // 而这里的 CalcTextSize / GetContentRegionAvail / GetWindowHeight 都是 ImGui 实际像素，所以存入前统一除以 WindowScale。
     private bool _minWindowApplied;
     private float _minWidth;
     private float _minHeight = 456f;
-    private float _windowChromeHeight = 32f; // 标题栏 + 窗口上下内边距（每帧在 Draw 开头实测）
+    private float _mainWindowHeightPx = 456f; // 当前帧主窗口实际高度（ImGui 像素）
     private Vector2? _autoSize; // 上次由程序自动设定/撑大的窗口尺寸（用户未手动调整时可随最小尺寸收紧而回落）
     private bool _resetSizeCondition;
+
+    private static float WindowScale => MathF.Max(0.01f, ImGuiHelpers.GlobalScale);
 
     // ---- 从原生合集导入弹窗 ----
     private bool _openImportModal;
@@ -121,17 +126,20 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 首次绘制时按实际字体估算窗口最小宽度：4 列收藏夹条目并排所需宽度 +
-    /// 窗口左右内边距 + 10px 余量（不预留滚动条宽度：快捷操作页最小高度会保证内容全显示、不出现滚动条）；
-    /// 默认尺寸同步收紧到这个宽度。实际布局里的额外占用（页签缩进等）会在 DrawQuickTab 里按真实可用宽度再校正（EnsureFavoritesFit）。
+    /// 窗口最小宽度（ImGui 实际像素）：4 个收藏夹条目宽度 + 3 个条目间距 + 窗口左右内边距 + 10px 余量。
+    /// 默认字体（汉字宽 16px、窗口内边距 8px）下：4×218 + 3×8 + 16 + 10 = 922px（与截图一致）；
+    /// 不预留滚动条宽度（快捷操作页最小高度会保证内容完整显示），也不掺杂任何高度数据。
     /// </summary>
+    private static float DesiredMinWidthPx() =>
+        FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1)
+        + ImGui.GetStyle().WindowPadding.X * 2f + 10f;
+
+    /// <summary>首次绘制时按实际字体设定窗口默认/最小尺寸初值（宽度=X=4 个收藏夹条目并排多一点；高度先给 456px，随后按内容动态计算）。</summary>
     private void ApplyInitialWindowMetrics()
     {
         _minWindowApplied = true;
-        var style = ImGui.GetStyle();
-        _minWidth = MathF.Ceiling(FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1)
-                                  + style.WindowPadding.X * 2f + 10f);
-        _minHeight = 456f;
+        _minWidth = MathF.Ceiling(DesiredMinWidthPx() / WindowScale);
+        _minHeight = MathF.Ceiling(456f / WindowScale);
         ApplyWindowSizeConstraints();
         Size = new Vector2(_minWidth, _minHeight);
         _autoSize = new Vector2(_minWidth, _minHeight);
@@ -172,26 +180,10 @@ internal sealed class MainWindow : Window
         _autoSize = target;
     }
 
-    /// <summary>
-    /// 按实际布局校正最小宽度：用「窗口宽度 − 页签内容可用宽度」得到窗口内边距与页签缩进等固定占用
-    /// （若当前有竖向滚动条则扣掉滚动条宽度，因为快捷操作页最小高度会保证内容完整显示、不需要滚动条），
-    /// 最小宽度 = 4 个收藏夹条目宽 + 3 个间距 + 固定占用 + 10px 余量，保证最小宽度下收藏夹一行正好放下 4 个条目再多一点
-    /// （默认字体约 922px，与截图一致）。
-    /// </summary>
-    private void EnsureFavoritesFit()
+    /// <summary>按当前字体刷新最小宽度（只影响 X 轴/宽度，不触碰高度）。字体/界面缩放变化时自动跟进。</summary>
+    private void RefreshMinWidth()
     {
-        var rowWidth = ImGui.GetContentRegionAvail().X;
-        if (rowWidth <= 1f)
-            return;
-
-        var style = ImGui.GetStyle();
-        var needed = FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1);
-        // 当前位于 ##pmTabArea 子窗口内：GetWindowWidth() 是子窗口宽，加上主窗口左右内边距才是完整窗口宽；
-        // 子窗口宽 − 行可用宽 = 页签缩进 +（可见时）子窗口滚动条宽。
-        var chrome = Math.Max(0f, ImGui.GetWindowWidth() - rowWidth) + style.WindowPadding.X * 2f;
-        if (ImGui.GetScrollMaxY() > 0f)
-            chrome = Math.Max(0f, chrome - style.ScrollbarSize);
-        var targetMinWidth = MathF.Ceiling(needed + chrome + 10f);
+        var targetMinWidth = MathF.Ceiling(DesiredMinWidthPx() / WindowScale);
         if (MathF.Abs(targetMinWidth - _minWidth) <= 0.5f)
             return;
 
@@ -201,15 +193,17 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 按快捷操作页的内容总高度动态更新窗口最小高度，使全部快捷操作元素完整显示（不出现滚动条截断）；
-    /// 内容变多（换行增加）时若当前窗口不够高会自动撑高，内容变少时只放宽最小高度约束、不主动缩小窗口。
+    /// 按快捷操作页的内容总高度动态更新窗口最小高度（只影响 Y 轴/高度），使全部快捷操作元素完整显示（不出现滚动条截断）。
+    /// 计算全部用同一帧的实际像素：窗口总高 − 子窗口高 = 标题栏 + 上下内边距 + 底部统计行预留等固定占用，
+    /// 再加上快捷操作内容底部的 Y 坐标（相对 ##pmTabArea 顶部，含顶部页签栏）+ 4px 余量；最后除以 WindowScale 转为
+    /// Dalamud Window.Size 使用的未缩放单位。内容变多时通过 EnsureWindowFitsMin 自动撑高。
     /// </summary>
-    private void UpdateQuickTabMinHeight(float quickContentBottomY)
+    private void UpdateQuickTabMinHeight(float quickContentBottomYPx)
     {
-        var style = ImGui.GetStyle();
-        var footerReserve = ImGui.GetTextLineHeight() + style.ItemSpacing.Y + 2f;
-        // _windowChromeHeight = 窗口总高 − 内容区高，已含标题栏与窗口上下内边距；quickContentBottomY 是相对 ##pmTabArea 顶部的坐标（含顶部页签栏）。
-        var targetMinHeight = MathF.Max(200f, MathF.Ceiling(quickContentBottomY + footerReserve + _windowChromeHeight + 4f));
+        var childHeightPx = ImGui.GetWindowHeight(); // 当前位于 ##pmTabArea 子窗口内：子窗口实际高度（像素）
+        var fixedHeightPx = MathF.Max(0f, _mainWindowHeightPx - childHeightPx);
+        var neededHeightPx = MathF.Max(200f, quickContentBottomYPx + fixedHeightPx + 4f);
+        var targetMinHeight = MathF.Ceiling(neededHeightPx / WindowScale);
         if (MathF.Abs(targetMinHeight - _minHeight) <= 0.5f)
             return;
 
@@ -232,8 +226,8 @@ internal sealed class MainWindow : Window
 
         AutoRefresh();
 
-        // 实测窗口固定占用高度（标题栏 + 上下内边距），供快捷操作页动态计算最小高度时使用。
-        _windowChromeHeight = MathF.Max(0f, ImGui.GetWindowHeight() - ImGui.GetContentRegionAvail().Y);
+        // 记录当前主窗口实际高度（像素），供快捷操作页动态计算最小高度时与子窗口高度作差。
+        _mainWindowHeightPx = ImGui.GetWindowHeight();
 
         // 统计行（已安装 / 已开启 / 运行中）固定在窗口最下面左下角：先为底部这一行预留高度，
         // 页签内容在子窗口内占满其余高度，表格/列表按子窗口可用高度自适应。
@@ -378,7 +372,7 @@ internal sealed class MainWindow : Window
 
     private void DrawQuickTab()
     {
-        EnsureFavoritesFit();
+        RefreshMinWidth();
         var busy = _controller.IsBusy;
         var exclusiveGroups = _config.Groups.Where(g => g.Type == GroupType.Exclusive).ToList();
         var active = GroupPlanner.GetActiveExclusive(_config);
