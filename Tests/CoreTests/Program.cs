@@ -511,17 +511,17 @@ internal static class Program
     {
         var cfg = new Configuration();
         var g = Exclusive(cfg, "顺序测试", "A", "B", "C");
-        Check("成员排序：上移中间成员（A,B,C → B,A,C）",
-            GroupPlanner.MoveGroupPlugin(cfg, g.Id, "B", -1) && string.Join(",", g.Plugins) == "B,A,C");
-        Check("成员排序：下移中间成员（B,A,C → B,C,A）",
-            GroupPlanner.MoveGroupPlugin(cfg, g.Id, "A", 1) && string.Join(",", g.Plugins) == "B,C,A");
-        Check("成员排序：首位上移越界不改顺序",
-            !GroupPlanner.MoveGroupPlugin(cfg, g.Id, "B", -1) && string.Join(",", g.Plugins) == "B,C,A");
-        Check("成员排序：末位下移越界不改顺序",
-            !GroupPlanner.MoveGroupPlugin(cfg, g.Id, "A", 1) && string.Join(",", g.Plugins) == "B,C,A");
-        Check("成员排序：不存在成员或 delta=0 不改顺序",
-            !GroupPlanner.MoveGroupPlugin(cfg, g.Id, "Z", 1) && !GroupPlanner.MoveGroupPlugin(cfg, g.Id, "B", 0)
-            && string.Join(",", g.Plugins) == "B,C,A");
+        Check("成员拖动排序：向后拖（A 拖到 C 上 → 插到 C 之后）B,C,A",
+            GroupPlanner.MoveGroupPluginTo(cfg, g.Id, "A", "C") && string.Join(",", g.Plugins) == "B,C,A");
+        Check("成员拖动排序：向前拖（C 拖到 B 上 → 插到 B 之前）C,B,A",
+            GroupPlanner.MoveGroupPluginTo(cfg, g.Id, "C", "B") && string.Join(",", g.Plugins) == "C,B,A");
+        Check("成员拖动排序：末位拖到首位（A 拖到 C 上）A,C,B",
+            GroupPlanner.MoveGroupPluginTo(cfg, g.Id, "A", "C") && string.Join(",", g.Plugins) == "A,C,B");
+        Check("成员拖动排序：拖到自身或不存在成员不改顺序",
+            !GroupPlanner.MoveGroupPluginTo(cfg, g.Id, "C", "C")
+            && !GroupPlanner.MoveGroupPluginTo(cfg, g.Id, "Z", "B")
+            && !GroupPlanner.MoveGroupPluginTo(cfg, g.Id, "B", "Z")
+            && string.Join(",", g.Plugins) == "A,C,B");
     }
 
     private static bool CatchManualOff(Configuration cfg, string internalName)

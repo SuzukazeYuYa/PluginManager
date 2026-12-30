@@ -262,24 +262,21 @@ public static class GroupPlanner
     }
 
     /// <summary>
-    /// 在情景模式成员列表中将指定插件上移/下移一位（delta &lt; 0 上移，delta &gt; 0 下移）。
-    /// 只调整成员顺序，不改变任何插件运行状态；插件不在成员中、delta 为 0 或越界时返回 false 且顺序不变。
+    /// 在情景模式成员列表中把 <paramref name="sourceName"/> 拖到 <paramref name="targetName"/> 的位置（与快捷方式拖动排序规则一致）：
+    /// 向后拖（源在目标之前）时插到目标之后；向前拖（源在目标之后）时插到目标之前。
+    /// 只调整成员顺序，不改变任何插件运行状态；任一名称不在成员中或两者相同则返回 false 且顺序不变。
     /// </summary>
-    public static bool MoveGroupPlugin(Configuration config, string groupId, string internalName, int delta)
+    public static bool MoveGroupPluginTo(Configuration config, string groupId, string sourceName, string targetName)
     {
         var group = RequireGroup(config, groupId);
-        if (delta == 0)
+        var from = group.Plugins.IndexOf(sourceName);
+        var to = group.Plugins.IndexOf(targetName);
+        if (from < 0 || to < 0 || from == to)
             return false;
 
-        var from = group.Plugins.IndexOf(internalName);
-        if (from < 0)
-            return false;
-
-        var to = from + Math.Sign(delta);
-        if (to < 0 || to >= group.Plugins.Count)
-            return false;
-
-        (group.Plugins[from], group.Plugins[to]) = (group.Plugins[to], group.Plugins[from]);
+        group.Plugins.RemoveAt(from);
+        var insertAt = Math.Clamp(to, 0, group.Plugins.Count);
+        group.Plugins.Insert(insertAt, sourceName);
         return true;
     }
 

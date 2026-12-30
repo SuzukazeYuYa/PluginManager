@@ -35,6 +35,7 @@ internal sealed class MainWindow : Window
     private const float FavoriteChipPadding = 8f;
     private const float MemberIconSize = 20f;
     private const string FavoriteDragPayloadType = "PM_FAVORITE";
+    private const string MemberDragPayloadType = "PM_MEMBER_ROW";
 
     // 首页常驻条目管理模式下右侧删除图标按钮的尺寸
     private const float PersistentChipDeleteSize = 16f;
@@ -88,6 +89,7 @@ internal sealed class MainWindow : Window
     // ---- 快捷方式拖动排序（管理） ----
     private bool _favoriteManageMode;
     private int _dragFavoriteIndex = -1;
+    private int _dragMemberIndex = -1;
 
     // ---- 常驻管理（开启后显示移除按钮，可把插件移出常驻） ----
     private bool _persistentManageMode;
@@ -2101,7 +2103,7 @@ internal sealed class MainWindow : Window
         ImGui.TextDisabled($"{g.Plugins.Count} 个");
 
         ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-        ImGui.TextWrapped("在「插件列表 → 合集管理」里勾选本情景可加入成员；用行内「上移 / 下移」调整成员顺序；移出正持有它的情景会立即关闭该插件（常驻开启插件不受影响）。");
+        ImGui.TextWrapped("在「插件列表 → 合集管理」里勾选本情景可加入成员；按住成员行拖到另一行上即可调整成员顺序；移出正持有它的情景会立即关闭该插件（常驻开启插件不受影响）。");
         ImGui.PopStyleColor();
 
         var membersHeight = Math.Max(100f, ImGui.GetContentRegionAvail().Y - 4f);
@@ -2112,59 +2114,78 @@ internal sealed class MainWindow : Window
             {
                 ImGui.TextDisabled("暂无成员。到「插件列表」页点击插件行的「合集管理」，勾选本情景即可加入。");
             }
-            else if (ImGui.BeginTable($"##pmMemberTable_{g.Id}", 2,
-                         ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoSavedSettings))
+            else
             {
-                // 成员列表：「小图标 + 插件名称」与右侧「上移 / 下移 / 移出」按钮，不显示内部名、运行状态等说明文字。
-                ImGui.TableSetupColumn("插件", ImGuiTableColumnFlags.WidthStretch, 1.0f);
-                ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 152f);
-                ImGui.TableHeadersRow();
-
+                // 成员列表：整行可按住拖动重排（Selectable 整行作为拖放源与拖放目标，AllowItemOverlap 让右侧按钮优先响应点击）；
+                // 行内绘制小图标 + 插件名称（过长省略并悬停全名），右侧仅保留「移出」按钮。
                 var memberNames = g.Plugins.ToList();
+                var frameHeight = ImGui.GetFrameHeight();
+                var rowHeight = MathF.Max(26f, frameHeight + 4f);
+                const float rowPadX = 6f;
+                const float removeWidth = 56f;
+                var normalText = new Vector4(0.90f, 0.92f, 0.96f, 1f);
+                var drawList = ImGui.GetWindowDrawList();
+
                 for (var index = 0; index < memberNames.Count; index++)
                 {
                     var internalName = memberNames[index];
                     var entry = FindEntry(internalName);
                     var displayName = entry?.Name ?? internalName;
-                    ImGui.TableNextRow();
+                    var p0 = ImGui.GetCursorScreenPos();
+                    var rowWidth = MathF.Max(120f, ImGui.GetContentRegionAvail().X);
+                    var removeLeftX = p0.X + rowWidth - rowPadX - removeWidth;
 
-                    ImGui.TableSetColumnIndex(0);
-                    ImGui.BeginGroup();
-                    DrawSmallPluginIcon(entry, internalName, MemberIconSize);
-                    ImGui.SameLine(0f, 6f);
-                    ImGui.AlignTextToFramePadding();
-                    if (entry != null)
-                        ImGui.TextUnformatted(entry.Name);
-                    else
-                        ImGui.TextColored(Gray, internalName); // 未安装：占位小图标 + 内部名（灰）
-                    ImGui.EndGroup();
+                    if ((index & 1) == 1)
+                        drawList.AddRectFilled(p0, p0 + new Vector2(rowWidth, rowHeight), ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.03f)));
 
-                    ImGui.TableSetColumnIndex(1);
-                    ImGui.BeginDisabled(busy || index == 0);
-                    if (ImGui.Button($"上移##pmMoveUp_{g.Id}_{internalName}", new Vector2(42f, 0f)))
-                        ExecuteGroupOp($"上移情景模式「{g.Name}」成员「{displayName}」", () =>
+                    ImGui.Selectable($"##pmMemberRow_{g.Id}_{internalName}", false, ImGuiSelectableFlags.AllowItemOverlap, new Vector2(rowWidth, rowHeight));
+                    var rowHovered = ImGui.IsItemHovered();
+
+                    if (!busy && ImGui.BeginDragDropSource())
+                    {
+                        _dragMemberIndex = index;
+                        ImGui.SetDragDropPayload(MemberDragPayloadType, new byte[] { 1 }, (ImGuiCond)0);
+                        ImGui.TextUnformatted("情景模式成员：" + displayName);
+                        ImGui.EndDragDropSource();
+                    }
+
+                    if (!busy && ImGui.BeginDragDropTarget())
+                    {
+                        var payload = ImGui.AcceptDragDropPayload(MemberDragPayloadType, (ImGuiDragDropFlags)0);
+                        if (!payload.IsNull && payload.IsDelivery() && _dragMemberIndex >= 0 && _dragMemberIndex != index
+                            && _dragMemberIndex < memberNames.Count)
                         {
-                            GroupPlanner.MoveGroupPlugin(_config, g.Id, internalName, -1);
-                            return new List<PluginChange>();
-                        });
-                    ImGui.EndDisabled();
-                    ImGui.SameLine(0f, 4f);
-                    ImGui.BeginDisabled(busy || index == memberNames.Count - 1);
-                    if (ImGui.Button($"下移##pmMoveDown_{g.Id}_{internalName}", new Vector2(42f, 0f)))
-                        ExecuteGroupOp($"下移情景模式「{g.Name}」成员「{displayName}」", () =>
-                        {
-                            GroupPlanner.MoveGroupPlugin(_config, g.Id, internalName, 1);
-                            return new List<PluginChange>();
-                        });
-                    ImGui.EndDisabled();
-                    ImGui.SameLine(0f, 4f);
+                            var sourceName = memberNames[_dragMemberIndex];
+                            ExecuteGroupOp($"调整情景模式「{g.Name}」成员顺序", () =>
+                            {
+                                GroupPlanner.MoveGroupPluginTo(_config, g.Id, sourceName, internalName);
+                                return new List<PluginChange>();
+                            });
+                            _dragMemberIndex = -1;
+                        }
+                        ImGui.EndDragDropTarget();
+                    }
+
+                    var iconMin = p0 + new Vector2(rowPadX, MathF.Round((rowHeight - MemberIconSize) * 0.5f));
+                    DrawSmallPluginIconAt(iconMin, entry, internalName, MemberIconSize);
+
+                    var nameLeftX = iconMin.X + MemberIconSize + 6f;
+                    var nameMaxWidth = MathF.Max(40f, removeLeftX - 6f - nameLeftX);
+                    var nameText = FitText(displayName, nameMaxWidth);
+                    var textY = p0.Y + MathF.Round((rowHeight - ImGui.GetTextLineHeight()) * 0.5f);
+                    drawList.AddText(new Vector2(nameLeftX, textY), ImGui.GetColorU32(entry != null ? normalText : Gray), nameText);
+
+                    ImGui.SetCursorScreenPos(new Vector2(removeLeftX, MathF.Round(p0.Y + (rowHeight - frameHeight) * 0.5f)));
                     ImGui.BeginDisabled(busy);
-                    if (ImGui.Button($"移出##pmRemove_{g.Id}_{internalName}", new Vector2(56f, 0f)))
+                    if (ImGui.Button($"移出##pmRemove_{g.Id}_{internalName}", new Vector2(removeWidth, 0f)))
                         ExecuteGroupOp($"从情景模式「{g.Name}」移出「{displayName}」", () => GroupPlanner.RemoveFromGroup(_config, g.Id, internalName));
                     ImGui.EndDisabled();
-                }
 
-                ImGui.EndTable();
+                    if (rowHovered && ImGui.GetMousePos().X < removeLeftX - 4f)
+                        ImGui.SetTooltip(nameText != displayName ? displayName + "\n按住拖动调整成员顺序" : "按住拖动调整成员顺序");
+
+                    ImGui.SetCursorScreenPos(new Vector2(p0.X, p0.Y + rowHeight + 2f));
+                }
             }
         }
         ImGui.EndChild();
@@ -2172,11 +2193,10 @@ internal sealed class MainWindow : Window
 
     /// <summary>
     /// 列表用的小图标：优先取插件图标（原生图标缓存/默认图标），取不到时画圆角占位块 + 名称首字；未安装（entry 为 null）时压暗。
-    /// 当前位置绘制并推进同等尺寸的布局占位。
+    /// 仅在指定屏幕坐标绘制（不生成布局项，供整行拖动列表等自绘行使用）。
     /// </summary>
-    private void DrawSmallPluginIcon(PluginEntry? entry, string fallbackName, float size)
+    private void DrawSmallPluginIconAt(Vector2 min, PluginEntry? entry, string fallbackName, float size)
     {
-        var min = ImGui.GetCursorScreenPos();
         var max = min + new Vector2(size, size);
         var drawList = ImGui.GetWindowDrawList();
         var texture = entry == null ? null : (_controller.GetIcon(entry) ?? _controller.DefaultIcon);
@@ -2195,8 +2215,6 @@ internal sealed class MainWindow : Window
             drawList.AddText(min + new Vector2(MathF.Round((size - textSize.X) * 0.5f), MathF.Round((size - textSize.Y) * 0.5f)),
                 ImGui.GetColorU32(new Vector4(0.85f, 0.90f, 1f, entry == null ? 0.6f : 0.95f)), initial);
         }
-
-        ImGui.Dummy(new Vector2(size, size));
     }
 
     // ==================== 从原生合集导入 ====================
