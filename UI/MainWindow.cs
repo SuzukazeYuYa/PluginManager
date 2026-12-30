@@ -30,6 +30,9 @@ internal sealed class MainWindow : Window
     private const float MemberIconSize = 20f;
     private const string FavoriteDragPayloadType = "PM_FAVORITE";
 
+    // 首页常驻集合条目：与收藏夹条目同款底板与图形开关，但无图标、名称栏更窄（6 个汉字宽）
+    private const int PersistentNameMaxCharacters = 6;
+
     private static readonly Vector4 Accent = new(0.55f, 0.75f, 1.00f, 1f);
     private static readonly Vector4 Green = new(0.45f, 0.85f, 0.55f, 1f);
     private static readonly Vector4 Yellow = new(0.95f, 0.78f, 0.40f, 1f);
@@ -134,10 +137,11 @@ internal sealed class MainWindow : Window
             ApplyInitialWindowMetrics();
 
         AutoRefresh();
-        DrawHeader();
 
-        // 无底部状态栏：页签内容在子窗口内占满剩余高度，表格/列表按子窗口可用高度自适应。
-        var tabAreaHeight = Math.Max(160f, ImGui.GetContentRegionAvail().Y);
+        // 统计行（已安装 / 已开启 / 运行中）固定在窗口最下面左下角：先为底部这一行预留高度，
+        // 页签内容在子窗口内占满其余高度，表格/列表按子窗口可用高度自适应。
+        var footerReserve = ImGui.GetTextLineHeight() + ImGui.GetStyle().ItemSpacing.Y + 2f;
+        var tabAreaHeight = Math.Max(160f, ImGui.GetContentRegionAvail().Y - footerReserve);
 
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         var beginTabArea = ImGui.BeginChild("##pmTabArea", new Vector2(0f, tabAreaHeight), false);
@@ -145,6 +149,8 @@ internal sealed class MainWindow : Window
         if (beginTabArea)
             DrawTabs();
         ImGui.EndChild();
+
+        DrawFooter();
 
         DrawDeleteConfirmPopup();
         DrawImportPopup();
@@ -165,9 +171,10 @@ internal sealed class MainWindow : Window
         _lastScanAt = now;
     }
 
-    private void DrawHeader()
+    private void DrawFooter()
     {
-        // 统计不含管理器自身（自身不在插件列表中显示）；不再在这里写「当前情景」（属于情景页签/快捷操作页）。
+        // 窗口最下面左下角：只显示一行统计「已安装 · 已开启 · 运行中」（不含管理器自身）。
+        // 忙碌时同一行最右侧显示黄色「处理中…」；统计文字按剩余宽度截断（悬停看全文）。
         var plugins = _controller.Plugins.Where(p => !p.IsSelf).ToList();
         var installed = plugins.Count;
         var want = plugins.Count(p => p.WantEnabled);
@@ -176,8 +183,6 @@ internal sealed class MainWindow : Window
         var busy = _controller.IsBusy;
         var busyText = "处理中…";
 
-        // 窗口标题栏已有「卫月插件管理器」，这里不再重复写名称，只显示统计行。
-        // 忙碌时在右侧显示「处理中…」；统计文字按剩余宽度截断（悬停看全文）。刷新按钮已移到「插件列表」页签工具条。
         var reserve = busy ? ImGui.CalcTextSize(busyText).X + 10f : 0f;
         var stats = $"已安装 {installed} · 已开启 {want} · 运行中 {loaded}";
         var statsMaxWidth = Math.Max(120f, ImGui.GetContentRegionAvail().X - reserve);
@@ -348,16 +353,14 @@ internal sealed class MainWindow : Window
             ImGui.EndDisabled();
 
             ImGui.Spacing();
-            ImGui.TextWrapped(active == null
-                ? "点击情景即切换：开启该情景的成员，关闭其他互斥集合独有的插件；切换前后都有的插件不动；已开启常驻集合中的插件不会被关闭。"
-                : $"「{active.Name}」激活中：{active.Plugins.Count} 个成员保持开启（其中被已开启常驻集合持有的插件不受影响）。");
+            ImGui.TextWrapped("点击情景即切换：开启该情景的成员，关闭其他互斥集合独有的插件；切换前后都有的插件不动；已开启常驻集合中的插件不会被关闭。");
         }
 
         // ---- 常驻集合 ----
         ImGui.Spacing();
         ImGui.TextColored(Accent, "常驻集合");
         ImGui.SameLine(0f, 10f);
-        ImGui.TextDisabled($"{persistentGroups.Count} 个 · 已开启 {persistentGroups.Count(g => g.Enabled)} 个");
+        ImGui.TextDisabled($"{persistentGroups.Count} 个");
         ImGui.Separator();
 
         if (persistentGroups.Count == 0)
@@ -366,47 +369,23 @@ internal sealed class MainWindow : Window
         }
         else
         {
-            // 与情景模式一致：做成一排可自动换行的按钮，不再做成列表/表格。
-            // 已开启的常驻集合按钮用绿色高亮并带“已开启 · ”前缀，点击即切换开启/关闭整个集合。
+            // 与收藏夹条目同款风格：圆角底板 + 名称 + 图形化开关（不用文字写“已开启”），但无图标、宽度更窄（名称栏 6 个汉字宽）。
+            // 点击开关即开启/关闭整个常驻集合。
             var persistentLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
             var hasPersistentPrev = false;
-
-            ImGui.BeginDisabled(busy);
+            var chipWidth = PersistentChipWidth();
             foreach (var g in persistentGroups)
             {
-                var isOn = g.Enabled;
-                var text = isOn ? $"已开启 · {g.Name}" : g.Name;
-                var buttonWidth = QuickButtonWidth(text);
-
-                if (hasPersistentPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + buttonWidth <= persistentLineRight)
+                if (hasPersistentPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + chipWidth <= persistentLineRight)
                     ImGui.SameLine(0f, QuickButtonSpacing);
 
-                if (isOn)
-                    PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
-
-                if (ImGui.Button($"{text}##pmQuickToggle_{g.Id}", new Vector2(buttonWidth, 0f)))
-                {
-                    if (isOn)
-                        ExecuteGroupOp($"关闭常驻集合「{g.Name}」", () => GroupPlanner.DisablePersistent(_config, g.Id));
-                    else
-                        ExecuteGroupOp($"开启常驻集合「{g.Name}」", () => GroupPlanner.EnablePersistent(_config, g.Id));
-                }
-
-                if (isOn)
-                    PopButtonColors();
-
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(isOn
-                        ? $"点击关闭常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）"
-                        : $"点击开启常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）");
-
+                DrawPersistentChip(g, busy);
                 hasPersistentPrev = true;
             }
-            ImGui.EndDisabled();
 
             ImGui.Spacing();
             ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-            ImGui.TextWrapped("点击按钮即开启/关闭整个常驻集合：常驻集合开启期间其中插件一直保持开启；多个集合同持有一个插件时，需要全部关闭该插件才会关闭。");
+            ImGui.TextWrapped("点击开关即开启/关闭整个常驻集合：常驻集合开启期间其中插件一直保持开启；多个集合同持有一个插件时，需要全部关闭该插件才会关闭。");
             ImGui.PopStyleColor();
         }
 
@@ -463,13 +442,19 @@ internal sealed class MainWindow : Window
     private static float FavoriteChipWidth() =>
         FavoriteChipPadding * 2f + FavoriteIconSize + 6f + FavoriteNameMaxWidth() + 10f + FavoriteSwitchWidth;
 
+    /// <summary>常驻集合条目名称栏固定宽度 = 6 个汉字宽（按当前字体实际像素计算，字体缩放时同步变化）。</summary>
+    private static float PersistentNameMaxWidth() => ImGui.CalcTextSize("汉").X * PersistentNameMaxCharacters;
+
+    /// <summary>常驻集合条目固定宽度（比收藏夹条目窄，无图标）：内边距 + 6 个汉字宽的名称栏 + 间距 + 图形开关 + 内边距。</summary>
+    private static float PersistentChipWidth() =>
+        FavoriteChipPadding * 2f + PersistentNameMaxWidth() + 10f + FavoriteSwitchWidth;
+
     /// <summary>
-    /// 收藏夹条目显示名：能放下就完整显示；放不下时，英文名改用首字母缩写（缩写仍放不下再省略截断），
-    /// 中文等非英文名直接省略截断。悬停条目可看完整名称。
+    /// 首页条目的显示名（收藏夹 / 常驻集合共用）：能放下就完整显示；放不下时，英文名改用首字母缩写
+    /// （缩写仍放不下再省略截断），中文等非英文名直接省略截断。悬停条目可看完整名称。
     /// </summary>
-    private static string FavoriteDisplayName(string name)
+    private static string ChipDisplayName(string name, float maxWidth)
     {
-        var maxWidth = FavoriteNameMaxWidth();
         if (ImGui.CalcTextSize(name).X <= maxWidth)
             return name;
 
@@ -478,6 +463,10 @@ internal sealed class MainWindow : Window
 
         return FitText(name, maxWidth);
     }
+
+    private static string FavoriteDisplayName(string name) => ChipDisplayName(name, FavoriteNameMaxWidth());
+
+    private static string PersistentDisplayName(string name) => ChipDisplayName(name, PersistentNameMaxWidth());
 
     /// <summary>按配置顺序收集「已安装且非自身」的收藏插件（未安装的收藏项不显示，也不参与排序下标）。</summary>
     private List<PluginEntry> CollectFavoriteEntries()
@@ -615,6 +604,56 @@ internal sealed class MainWindow : Window
         // 名称被缩写或截断时，悬停名称区域显示完整名称（开关区域的提示由开关自己给出）。
         if (nameText != p.Name && ImGui.IsMouseHoveringRect(p0, p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth - 2f, height)))
             ImGui.SetTooltip(p.Name);
+
+        // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响开关点击。
+        ImGui.SetCursorScreenPos(p0);
+        ImGui.Dummy(size);
+    }
+
+    /// <summary>
+    /// 首页常驻集合条目：与收藏夹条目同款圆角底板 + 名称 + 图形化开关（不用文字写“已开启”），
+    /// 但没有插件图标、宽度更窄（名称栏 6 个汉字宽）。点击开关即开启/关闭整个常驻集合。
+    /// </summary>
+    private void DrawPersistentChip(PluginGroup g, bool busy)
+    {
+        var isOn = g.Enabled;
+        var nameText = PersistentDisplayName(g.Name);
+        var width = PersistentChipWidth();
+        const float height = FavoriteChipHeight;
+        var size = new Vector2(width, height);
+        var p0 = ImGui.GetCursorScreenPos();
+        var drawList = ImGui.GetWindowDrawList();
+
+        // 圆角底板：开启时偏主题蓝，关闭时近透明浅色（与收藏夹条目一致）。
+        var bg = isOn ? new Vector4(0.20f, 0.31f, 0.48f, 0.95f) : new Vector4(1f, 1f, 1f, 0.06f);
+        drawList.AddRectFilled(p0, p0 + size, ImGui.GetColorU32(bg), 6f);
+        drawList.AddRect(p0, p0 + size, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 6f);
+
+        // 名称（无图标，从左侧内边距开始）
+        var namePos = p0 + new Vector2(FavoriteChipPadding, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
+        drawList.AddText(namePos, ImGui.GetColorU32(isOn ? new Vector4(0.96f, 0.97f, 1f, 1f) : new Vector4(0.74f, 0.78f, 0.86f, 1f)), nameText);
+
+        // 收藏夹同款图形化开关：唯一可点击区域（状态完全用颜色与圆钮位置表达）。
+        var switchPos = p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth, MathF.Round((height - FavoriteSwitchHeight) * 0.5f));
+        ImGui.SetCursorScreenPos(switchPos);
+        var clicked = DrawToggleSwitch($"##pmPersistentToggle_{g.Id}", isOn, !busy, out var hovered, FavoriteSwitchWidth, FavoriteSwitchHeight);
+        if (hovered)
+            ImGui.SetTooltip(busy
+                ? "正在执行其他操作，请稍候"
+                : isOn
+                    ? $"点击关闭常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）"
+                    : $"点击开启常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）");
+        if (clicked)
+        {
+            if (isOn)
+                ExecuteGroupOp($"关闭常驻集合「{g.Name}」", () => GroupPlanner.DisablePersistent(_config, g.Id));
+            else
+                ExecuteGroupOp($"开启常驻集合「{g.Name}」", () => GroupPlanner.EnablePersistent(_config, g.Id));
+        }
+
+        // 名称被缩写或截断时，悬停名称区域显示完整名称（开关区域的提示由开关自己给出）。
+        if (nameText != g.Name && ImGui.IsMouseHoveringRect(p0, p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth - 2f, height)))
+            ImGui.SetTooltip(g.Name);
 
         // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响开关点击。
         ImGui.SetCursorScreenPos(p0);
