@@ -80,6 +80,9 @@ internal sealed class MainWindow : Window
     private bool _focusEditNameInput;
     private string? _pendingDeleteGroupId;
     private bool _openDeletePopup;
+    private string? _pendingRemovePersistentId;
+    private string? _pendingRemovePersistentName;
+    private bool _openRemovePersistentPopup;
 
     // ---- 快捷方式拖动排序（管理） ----
     private bool _favoriteManageMode;
@@ -149,6 +152,8 @@ internal sealed class MainWindow : Window
         _creatingExclusive = false;
         _newGroupError = null;
         _pendingDeleteGroupId = null;
+        _pendingRemovePersistentId = null;
+        _pendingRemovePersistentName = null;
         ResetRenameState();
     }
 
@@ -338,6 +343,7 @@ internal sealed class MainWindow : Window
         DrawFooter();
 
         DrawDeleteConfirmPopup();
+        DrawRemovePersistentConfirmPopup();
         DrawImportPopup();
     }
 
@@ -497,6 +503,53 @@ internal sealed class MainWindow : Window
         if (ImGui.Button("取消##pmDeleteNo", new Vector2(110f, 0f)))
         {
             _pendingDeleteGroupId = null;
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
+    }
+
+    /// <summary>常驻开启管理模式点击红色叉号后的确认弹窗：确认才真正把该插件移出常驻开启，取消则保持原样。</summary>
+    private void DrawRemovePersistentConfirmPopup()
+    {
+        if (_openRemovePersistentPopup)
+        {
+            ImGui.OpenPopup("移出常驻开启##pmRemovePersistentPopup");
+            _openRemovePersistentPopup = false;
+        }
+
+        if (!ImGui.BeginPopupModal("移出常驻开启##pmRemovePersistentPopup", ImGuiWindowFlags.AlwaysAutoResize))
+            return;
+
+        var id = _pendingRemovePersistentId;
+        var displayName = _pendingRemovePersistentName;
+        if (string.IsNullOrEmpty(id) || !GroupPlanner.IsPersistent(_config, id))
+        {
+            _pendingRemovePersistentId = null;
+            _pendingRemovePersistentName = null;
+            ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+            return;
+        }
+
+        var entry = FindEntry(id);
+        var name = entry?.Name ?? displayName ?? id;
+        ImGui.TextColored(Gold, $"确定把「{name}」移出常驻开启吗？");
+        ImGui.TextWrapped("移出后该插件不再强制保持开启；若它未被当前激活的情景模式持有，会立即关闭。");
+        ImGui.Spacing();
+
+        if (ImGui.Button("移出##pmRemovePersistentYes", new Vector2(110f, 0f)))
+        {
+            ExecuteGroupOp($"移除常驻开启「{name}」", () => GroupPlanner.RemovePersistent(_config, id));
+            _pendingRemovePersistentId = null;
+            _pendingRemovePersistentName = null;
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("取消##pmRemovePersistentNo", new Vector2(110f, 0f)))
+        {
+            _pendingRemovePersistentId = null;
+            _pendingRemovePersistentName = null;
             ImGui.CloseCurrentPopup();
         }
 
@@ -1021,7 +1074,12 @@ internal sealed class MainWindow : Window
             if (delHovered)
                 ImGui.SetTooltip(busy ? "正在执行其他操作，请稍候" : $"移出常驻开启「{p.Name}」");
             if (clicked && !busy)
-                ExecuteGroupOp($"移除常驻开启「{p.Name}」", () => GroupPlanner.RemovePersistent(_config, p.InternalName));
+            {
+                // 先弹窗确认，确认后再真正移出常驻开启（避免误点红色叉号立即移除）。
+                _pendingRemovePersistentId = p.InternalName;
+                _pendingRemovePersistentName = p.Name;
+                _openRemovePersistentPopup = true;
+            }
         }
 
         // 名称被缩写或截断时，悬停名称区域显示完整名称（删除按钮区域的提示由按钮自己给出）。
@@ -1076,7 +1134,7 @@ internal sealed class MainWindow : Window
         drawList.AddLine(arrowTip, new Vector2(arrowTip.X, pos.Y + 8.4f), color, 1.7f);
 
         if (hovered)
-            ImGui.SetTooltip(!p.IsLoaded ? "插件未加载，无法打开" : "打开插件");
+            ImGui.SetTooltip(!p.IsLoaded ? "插件未加载，无法打开设置/主页" : "打开插件设置/主页");
 
         if (clicked && !_controller.TryOpenPluginUi(p))
             ShowNotice($"「{p.Name}」没有可打开的设置/主页（或插件未加载）");
