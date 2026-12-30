@@ -395,12 +395,9 @@ internal sealed class MainWindow : Window
         {
             ImGui.Spacing();
             ImGui.TextColored(Favorite, "收藏夹");
-            ImGui.SameLine(0f, 10f);
-            ImGui.TextDisabled($"{favorites.Count} 个");
-
-            // 管理按钮：点击进入/退出拖动排序模式（管理 ⇄ 取消）。
-            SameLineRight(56f);
-            if (ImGui.Button(_favoriteManageMode ? "取消##pmFavManage" : "管理##pmFavManage", new Vector2(52f, 0f)))
+            // 标题不显示数量；管理按钮紧跟「收藏夹」三个字，用排序图标（上下双箭头）表示，不写“管理/取消”文字。
+            ImGui.SameLine(0f, 6f);
+            if (DrawFavoriteManageIconButton(_favoriteManageMode))
             {
                 _favoriteManageMode = !_favoriteManageMode;
                 _dragFavoriteIndex = -1;
@@ -411,7 +408,7 @@ internal sealed class MainWindow : Window
             if (_favoriteManageMode)
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-                ImGui.TextWrapped("按住收藏条目拖到另一个条目上即可调整顺序；点击「取消」结束拖动调整。");
+                ImGui.TextWrapped("按住收藏条目拖到另一个条目上即可调整顺序；再次点击标题旁的排序图标结束拖动调整。");
                 ImGui.PopStyleColor();
             }
 
@@ -1901,6 +1898,52 @@ internal sealed class MainWindow : Window
         GroupPlanner.RenameGroup(_config, g.Id, trimmed);
         _config.Save();
         ResetRenameState();
+    }
+
+    /// <summary>
+    /// 收藏夹标题后的“管理收藏夹（拖动排序）”图标按钮：自绘上下双箭头（不依赖字体是否含符号字形），
+    /// 点击进入/退出拖动排序模式；激活时用收藏夹粉色高亮底板 + 亮色图标表示正在管理中，悬停高亮并提示。
+    /// </summary>
+    private static bool DrawFavoriteManageIconButton(bool active)
+    {
+        const float size = 20f;
+        var min = ImGui.GetCursorScreenPos();
+        var max = min + new Vector2(size, size);
+        var clicked = ImGui.InvisibleButton("##pmFavManage", new Vector2(size, size));
+        var hovered = ImGui.IsItemHovered();
+        if (hovered)
+            ImGui.SetTooltip(active ? "结束管理（退出拖动排序）" : "管理收藏夹（拖动排序）");
+
+        var drawList = ImGui.GetWindowDrawList();
+        if (active)
+        {
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(0.98f, 0.66f, 0.74f, 0.22f)), 4f);
+            drawList.AddRect(min, max, ImGui.GetColorU32(new Vector4(0.98f, 0.66f, 0.74f, 0.70f)), 4f);
+        }
+        else if (hovered)
+        {
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 4f);
+        }
+
+        var color = ImGui.GetColorU32(active
+            ? new Vector4(1f, 0.80f, 0.86f, 1f)
+            : hovered
+                ? new Vector4(0.98f, 0.82f, 0.88f, 1f)
+                : new Vector4(0.72f, 0.60f, 0.66f, 1f));
+
+        // 上下双箭头（排序/拖动）：左箭头向上、右箭头向下。
+        var upX = min.X + 7f;
+        var downX = min.X + 13f;
+        var topY = min.Y + 4.5f;
+        var bottomY = min.Y + 15.5f;
+        drawList.AddLine(new Vector2(upX, bottomY), new Vector2(upX, topY), color, 1.8f);
+        drawList.AddLine(new Vector2(upX, topY), new Vector2(upX - 2.8f, topY + 3.0f), color, 1.8f);
+        drawList.AddLine(new Vector2(upX, topY), new Vector2(upX + 2.8f, topY + 3.0f), color, 1.8f);
+        drawList.AddLine(new Vector2(downX, topY), new Vector2(downX, bottomY), color, 1.8f);
+        drawList.AddLine(new Vector2(downX, bottomY), new Vector2(downX - 2.8f, bottomY - 3.0f), color, 1.8f);
+        drawList.AddLine(new Vector2(downX, bottomY), new Vector2(downX + 2.8f, bottomY - 3.0f), color, 1.8f);
+
+        return clicked;
     }
 
     /// <summary>名称后的“修改名称”图标按钮：自绘铅笔（不依赖字体是否含符号字形），悬停高亮并提示。</summary>
