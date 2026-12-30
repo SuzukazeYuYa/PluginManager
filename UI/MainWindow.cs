@@ -1227,8 +1227,9 @@ internal sealed class MainWindow : Window
         if (hovered)
             ImGui.SetTooltip(!p.IsLoaded ? "插件未加载，无法打开" : "打开插件");
 
-        if (clicked && !_controller.TryOpenPluginUi(p))
-            ShowNotice($"「{p.Name}」没有可打开的设置/主页（或插件未加载）");
+        // 插件没有设置/主页或未加载时点击静默无动作，不再向聊天栏输出提示。
+        if (clicked)
+            _controller.TryOpenPluginUi(p);
     }
 
     /// <summary>常驻条目管理模式下的红色圆形叉号删除按钮（自绘，不依赖字体字形）。</summary>
