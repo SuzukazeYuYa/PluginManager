@@ -18,6 +18,8 @@ internal sealed class MainWindow : Window
     private const long AutoRefreshIntervalMs = 1000;
     private const float QuickButtonSpacing = 8f;
     private const int MinFavoriteColumns = 4;
+    private const int ScenarioColumns = 7;
+    private const int PersistentColumns = 5;
     private const float PluginIconSize = 46f;
     private const float SwitchWidth = 42f;
     private const float SwitchHeight = 22f;
@@ -141,13 +143,19 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
+    /// 首页三行子项共用的内容区宽度：4 个快捷方式条目 + 3 个间距（默认字体 4×240+3×8 = 984px）。
+    /// 情景模式 7 列、常驻 5 列、快捷方式 4 列的条目宽度都由这个宽度反算，三行左右边缘完全对齐。
+    /// </summary>
+    private static float GridContentWidth() =>
+        FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1);
+
+    /// <summary>
     /// 窗口锁定宽度（ImGui 实际像素）：4 个快捷方式条目宽度 + 3 个条目间距 + 窗口左右内边距。
     /// 不再额外加右侧余量，4 个条目正好铺满左右内边距之间的内容区，左右边距完全相等、界面左右对称。
     /// 默认字体（汉字宽 16px、窗口内边距 8px）下：单个快捷方式条目 240px，4×240 + 3×8 + 16 = 1000px。
     /// </summary>
     private static float DesiredMinWidthPx() =>
-        FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1)
-        + ImGui.GetStyle().WindowPadding.X * 2f;
+        GridContentWidth() + ImGui.GetStyle().WindowPadding.X * 2f;
 
     /// <summary>首次绘制时按实际字体设定窗口默认/最小尺寸初值（宽度=X=4 个快捷方式条目并排多一点；高度先给 456px，随后按内容动态计算）。</summary>
     private void ApplyInitialWindowMetrics()
@@ -495,22 +503,26 @@ internal sealed class MainWindow : Window
         }
         else
         {
-            // 情景按钮统一宽度：按 6 个汉字宽排版；名称超 6 个字符只显示前 4 个 + "..."（悬停看全名）。
-            // 全部采用快捷方式同款“带边框圆角长方形”方案：当前激活项绿色底板 + 亮白文字作图形化区分，文字在按钮内居中。
+            // 情景按钮统一宽度：按「7 个按钮 + 6 个间距 = 内容区宽度」反算，7 个恰好铺满一行并与快捷方式/常驻左右对齐；
+            // 名称超 6 个字符只显示前 4 个 + "..."（悬停看全名）。全部采用快捷方式同款带边框圆角长方形，
+            // 当前激活项绿色底板 + 亮白文字作图形化区分，文字在按钮内居中。
             var scenarioButtonWidth = ScenarioButtonWidth();
-            var lineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
-            var hasPrev = false;
+            var rowLeftX = ImGui.GetCursorScreenPos().X;
+            var rowY = ImGui.GetCursorScreenPos().Y;
             var normalFill = new Vector4(0.21f, 0.23f, 0.31f, 0.95f);
             var normalHover = new Vector4(0.26f, 0.29f, 0.39f, 0.98f);
             var normalActive = new Vector4(0.17f, 0.19f, 0.26f, 0.98f);
 
-            foreach (var g in exclusiveGroups)
+            for (var index = 0; index < exclusiveGroups.Count; index++)
             {
+                var g = exclusiveGroups[index];
                 var isActive = active != null && active.Id == g.Id;
                 var text = ScenarioNameDisplay.Format(g.Name);
 
-                if (hasPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + scenarioButtonWidth <= lineRight)
-                    ImGui.SameLine(0f, QuickButtonSpacing);
+                var col = index % ScenarioColumns;
+                if (index > 0 && col == 0)
+                    rowY = ImGui.GetCursorScreenPos().Y;
+                ImGui.SetCursorScreenPos(new Vector2(rowLeftX + col * (scenarioButtonWidth + QuickButtonSpacing), rowY));
 
                 var clicked = DrawQuickCardButton(
                     $"##pmQuickSwitch_{g.Id}",
@@ -525,8 +537,6 @@ internal sealed class MainWindow : Window
 
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ShowScenarioTooltip(g, isActive);
-
-                hasPrev = true;
             }
 
             // 「关闭当前情景模式」单独一行，放在情景模式区域最下面，同样是快捷方式同款带边框圆角按钮（文字居中）。
@@ -572,17 +582,18 @@ internal sealed class MainWindow : Window
                 ImGui.PopStyleColor();
             }
 
-            // 常驻条目左对齐自动换行（与快捷方式一样成列），仅条目内部文字居中（见 DrawPersistentChip）。
-            var persistentLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
-            var hasPersistentPrev = false;
-            var chipWidth = PersistentChipWidth(_persistentManageMode);
-            foreach (var entry in persistentEntries)
+            // 常驻条目统一宽度：按「5 个条目 + 4 个间距 = 内容区宽度」反算，5 个恰好铺满一行并与情景/快捷方式左右对齐；
+            // 条目内部文字居中（见 DrawPersistentChip）。
+            var chipWidth = PersistentChipWidth();
+            var rowLeftX = ImGui.GetCursorScreenPos().X;
+            var rowY = ImGui.GetCursorScreenPos().Y;
+            for (var index = 0; index < persistentEntries.Count; index++)
             {
-                if (hasPersistentPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + chipWidth <= persistentLineRight)
-                    ImGui.SameLine(0f, QuickButtonSpacing);
-
-                DrawPersistentChip(entry, busy, _persistentManageMode);
-                hasPersistentPrev = true;
+                var col = index % PersistentColumns;
+                if (index > 0 && col == 0)
+                    rowY = ImGui.GetCursorScreenPos().Y;
+                ImGui.SetCursorScreenPos(new Vector2(rowLeftX + col * (chipWidth + QuickButtonSpacing), rowY));
+                DrawPersistentChip(persistentEntries[index], busy, _persistentManageMode);
             }
         }
 
@@ -610,17 +621,17 @@ internal sealed class MainWindow : Window
                 ImGui.PopStyleColor();
             }
 
-            var favoriteLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
-            var hasFavoritePrev = false;
+            // 快捷方式条目：固定 4 列网格，4 个条目 + 3 个间距正好等于内容区宽度（与情景 7 列、常驻 5 列左右边缘对齐）。
+            var itemWidth = FavoriteChipWidth();
+            var rowLeftX = ImGui.GetCursorScreenPos().X;
+            var rowY = ImGui.GetCursorScreenPos().Y;
             for (var i = 0; i < favorites.Count; i++)
             {
-                var entry = favorites[i];
-                var itemWidth = FavoriteChipWidth();
-                if (hasFavoritePrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + itemWidth <= favoriteLineRight)
-                    ImGui.SameLine(0f, QuickButtonSpacing);
-
-                DrawFavoriteItem(entry, busy, i, _favoriteManageMode);
-                hasFavoritePrev = true;
+                var col = i % MinFavoriteColumns;
+                if (i > 0 && col == 0)
+                    rowY = ImGui.GetCursorScreenPos().Y;
+                ImGui.SetCursorScreenPos(new Vector2(rowLeftX + col * (itemWidth + QuickButtonSpacing), rowY));
+                DrawFavoriteItem(favorites[i], busy, i, _favoriteManageMode);
             }
         }
         else
@@ -736,16 +747,15 @@ internal sealed class MainWindow : Window
     private static float FavoriteChipWidth() =>
         FavoriteChipPadding * 2f + FavoriteIconSize + 6f + FavoriteNameMaxWidth() + 6f + OpenUiButtonSize + 8f + FavoriteSwitchWidth;
 
-    /// <summary>常驻条目名称栏固定宽度 = 8 个汉字宽（与快捷方式条目同款，按当前字体实际像素计算）。</summary>
-    private static float PersistentNameMaxWidth() => FavoriteNameMaxWidth();
+    /// <summary>常驻条目固定宽度：按「5 个条目 + 4 个间距 = 内容区宽度」反算（默认字体 (984-32)/5 = 190.4px），5 个恰好铺满一行。</summary>
+    private static float PersistentChipWidth() =>
+        (GridContentWidth() - QuickButtonSpacing * (PersistentColumns - 1)) / PersistentColumns;
 
-    /// <summary>
-    /// 常驻条目固定宽度：与快捷方式条目同款，但始终开启所以没有开关——内边距 + 图标 + 间距 + 8 个汉字宽名称栏 + 间距 +
-    /// 打开设置/主页按钮 + 内边距；管理模式再加删除叉号的位置（齿轮按钮与删除叉号位置固定不变）。
-    /// </summary>
-    private static float PersistentChipWidth(bool manageMode) =>
-        FavoriteChipPadding * 2f + FavoriteIconSize + 6f + PersistentNameMaxWidth() + 6f + OpenUiButtonSize
-        + (manageMode ? 6f + PersistentChipDeleteSize : 0f);
+    /// <summary>常驻条目名称栏可用宽度 = 条目宽 − 内边距/图标/间距/齿轮按钮（管理模式再扣删除叉号）后的剩余宽度，随字体缩放。</summary>
+    private static float PersistentNameMaxWidth(bool manageMode) =>
+        MathF.Max(20f, PersistentChipWidth()
+            - (FavoriteChipPadding * 2f + FavoriteIconSize + 6f + 6f + OpenUiButtonSize
+               + (manageMode ? 6f + PersistentChipDeleteSize : 0f)));
 
     /// <summary>快捷方式条目内「打开设置/主页」按钮相对条目左上角的位置（位于名称栏与开关之间）。</summary>
     private static Vector2 FavoriteOpenUiButtonOffset(float width, float height) =>
@@ -773,7 +783,7 @@ internal sealed class MainWindow : Window
 
     private static string FavoriteDisplayName(string name) => ChipDisplayName(name, FavoriteNameMaxWidth());
 
-    private static string PersistentDisplayName(string name) => ChipDisplayName(name, PersistentNameMaxWidth());
+    private static string PersistentDisplayName(string name, bool manageMode) => ChipDisplayName(name, PersistentNameMaxWidth(manageMode));
 
     /// <summary>按配置顺序收集「已安装且非自身」的常驻插件（未安装的常驻项不显示）。</summary>
     private List<PluginEntry> CollectPersistentEntries()
@@ -942,8 +952,8 @@ internal sealed class MainWindow : Window
     /// </summary>
     private void DrawPersistentChip(PluginEntry p, bool busy, bool manageMode)
     {
-        var nameText = PersistentDisplayName(p.Name);
-        var width = PersistentChipWidth(manageMode);
+        var nameText = PersistentDisplayName(p.Name, manageMode);
+        var width = PersistentChipWidth();
         const float height = FavoriteChipHeight;
         var size = new Vector2(width, height);
         var p0 = ImGui.GetCursorScreenPos();
@@ -2397,9 +2407,12 @@ internal sealed class MainWindow : Window
 
     private static float QuickButtonWidth(string text) => ImGui.CalcTextSize(text).X + 28f;
 
-    /// <summary>首页情景模式按钮的统一宽度：按 6 个汉字宽计算后再加宽 1px（+29px，与实际字体缩放同步）。</summary>
+    /// <summary>
+    /// 首页情景模式按钮的统一宽度：按「7 个按钮 + 6 个间距 = 内容区宽度」反算（默认字体 (984-48)/7 ≈ 133.7px），
+    /// 7 个按钮恰好铺满一行并与常驻 5 列、快捷方式 4 列的左右边缘对齐；宽度随字体缩放同步变化。
+    /// </summary>
     private static float ScenarioButtonWidth() =>
-        ImGui.CalcTextSize(new string('汉', ScenarioNameDisplay.MaxCharacters)).X + 29f;
+        (GridContentWidth() - QuickButtonSpacing * (ScenarioColumns - 1)) / ScenarioColumns;
 
     /// <summary>取多行文本的第一行非空内容（清单里的 Punchline 可能带换行与缩进）。</summary>
     private static string FirstLine(string? text)
