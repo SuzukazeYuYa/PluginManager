@@ -87,21 +87,28 @@ internal sealed class MainWindow : Window
     // ---- 常驻管理（开启后显示移除按钮，可把插件移出常驻） ----
     private bool _persistentManageMode;
 
-    // ---- 窗口最小尺寸（X=宽度：4 个快捷方式条目并排再多一点；Y=高度：按快捷操作页全部内容动态计算） ----
+    // ---- 窗口尺寸（X=宽度：4 个快捷方式条目并排再多一点；Y=高度：按快捷操作页全部内容动态计算） ----
     // 注意：Dalamud 的 Window.Size / SizeConstraints 以“未缩放单位”传入，WindowHost 会用 ImGuiHelpers.GlobalScale 乘一次；
     // 而这里的 CalcTextSize / GetContentRegionAvail / GetWindowHeight 都是 ImGui 实际像素，所以存入前统一除以 WindowScale。
     private bool _minWindowApplied;
     private float _minWidth;
     private float _minHeight = 456f;
+    private float _mainWindowWidthPx = 1000f; // 当前帧主窗口实际宽度（ImGui 像素）
     private float _mainWindowHeightPx = 456f; // 当前帧主窗口实际高度（ImGui 像素）
-    private Vector2? _autoSize; // 上次由程序自动设定/撑大的窗口尺寸（用户未手动调整时可随最小尺寸收紧而回落）
     private bool _resetSizeCondition;
 
-    // ---- 页签切换与高度：宽度锁死；快捷操作（主页）高度按内容动态，切到其他页签时高度设为 1000px（主页高度 ≥1000px 时不变） ----
+    // ---- 页签切换与拖动规则 ----
+    // 快捷操作（主页）：不可拖动（NoResize + 最小尺寸 = 最大尺寸），宽度固定为锁定宽度，高度每帧按页内元素动态调整。
+    // 插件列表 / 情景模式：可自由拖动窗口边缘改变宽高（有最小尺寸下限），切回主页时恢复主页固定尺寸；再次切回其他页签时恢复上次拖出的尺寸。
     private const float OtherTabHeightPx = 1000f;
+    private const float OtherTabMinWidthPx = 640f;
+    private const float OtherTabMinHeightPx = 360f;
     private const float FooterButtonHeight = 24f;
     private int _activeTabIndex = -1;
-    private float _homeHeightPx;
+    private bool _homeTabMode = true; // true=主页模式（不可拖动、宽度锁定、高度动态）；false=其他页签模式（可拖动）
+    private float _homeHeightPx; // 主页按内容算出的高度（像素）
+    private float _otherWidthPx; // 其他页签上次实际显示的宽度（像素），0 表示尚未调整/记录
+    private float _otherHeightPx; // 其他页签上次实际显示的高度（像素），0 表示尚未调整/记录
 
     /// <summary>底部行预留高度：取统计文字行高与「插件安装器」按钮高度中的较大者，再留出项间距与 2px 余量。</summary>
     private static float FooterReserveHeight() =>
@@ -122,13 +129,15 @@ internal sealed class MainWindow : Window
         _controller = controller;
         _openPluginInstaller = openPluginInstaller;
 
-        // 默认/最小尺寸在首次绘制时按实际字体与快捷操作内容动态计算（见 ApplyInitialWindowMetrics / EnsureFavoritesFit / UpdateQuickTabMinHeight）。
+        // 默认/最小尺寸在首次绘制时按实际字体与快捷操作内容动态计算（见 ApplyInitialWindowMetrics / UpdateQuickTabMinHeight）。
+        // 初始按主页模式处理：不可拖动（NoResize），尺寸锁定，随后由首页内容动态决定高度。
+        Flags = ImGuiWindowFlags.NoResize;
         Size = new Vector2(920, 456);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
         {
             MinimumSize = new Vector2(920, 456),
-            MaximumSize = new Vector2(4096, 2160),
+            MaximumSize = new Vector2(920, 456),
         };
     }
 
@@ -165,63 +174,68 @@ internal sealed class MainWindow : Window
         _minHeight = MathF.Ceiling(456f / WindowScale);
         ApplyWindowSizeConstraints();
         Size = new Vector2(_minWidth, _minHeight);
-        _autoSize = new Vector2(_minWidth, _minHeight);
+        _homeHeightPx = _minHeight * WindowScale;
     }
 
     private void ApplyWindowSizeConstraints()
     {
-        // 宽度锁死：最小宽度 = 最大宽度 = _minWidth，用户无法左右拖动窗口宽度；高度仍可自由拉大。
+        if (_homeTabMode)
+        {
+            // 主页：完全不可拖动 —— 最小尺寸 = 最大尺寸 =（锁定宽度 × 按内容动态算出的高度）。
+            SizeConstraints = new WindowSizeConstraints
+            {
+                MinimumSize = new Vector2(_minWidth, _minHeight),
+                MaximumSize = new Vector2(_minWidth, _minHeight),
+            };
+            return;
+        }
+
+        // 其他页签：可自由拖动窗口边缘改变宽高，仅保留一个最小尺寸下限。
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(_minWidth, _minHeight),
-            MaximumSize = new Vector2(_minWidth, 2160f),
+            MinimumSize = new Vector2(MathF.Ceiling(OtherTabMinWidthPx / WindowScale), MathF.Ceiling(OtherTabMinHeightPx / WindowScale)),
+            MaximumSize = new Vector2(4096f, 2160f),
         };
     }
 
+    /// <summary>立即把窗口设为指定像素尺寸（内部换算为 Dalamud 窗口单位）；用一次 SizeCondition = Always 立即生效，下一帧恢复普通条件。</summary>
+    private void ForceWindowSizePx(float widthPx, float heightPx)
+    {
+        Size = new Vector2(MathF.Max(200f, widthPx) / WindowScale, MathF.Max(200f, heightPx) / WindowScale);
+        SizeCondition = ImGuiCond.Always;
+        _resetSizeCondition = true;
+    }
+
+    /// <summary>进入主页模式：不可拖动（NoResize），锁定宽度与当前主页高度。</summary>
+    private void EnterHomeTabMode()
+    {
+        _homeTabMode = true;
+        Flags = ImGuiWindowFlags.NoResize;
+        ApplyWindowSizeConstraints();
+        var heightPx = _homeHeightPx > 0f ? _homeHeightPx : _minHeight * WindowScale;
+        ForceWindowSizePx(DesiredMinWidthPx(), heightPx);
+    }
+
     /// <summary>
-    /// 约束更新后让窗口尺寸与最小尺寸一致：
-    /// 小于最小尺寸时立即撑到最小尺寸；若当前尺寸仍是程序自动设定的（用户未手动拉过），
-    /// 最小尺寸收紧时也同步回落，避免滚动条消失等瞬时布局导致窗口停在过大的尺寸。
-    /// 尺寸变化时用一次 SizeCondition = Always 立即生效，下一帧恢复普通条件，不锁死手动拉大。
+    /// 进入其他页签模式：清除 NoResize 允许自由拖动窗口边缘改变宽高。
+    /// 首次进入默认 锁定宽度 × max(主页高度, 1000px)；若之前在其他页签拖动过，则恢复上次的实际尺寸。
     /// </summary>
-    private void EnsureWindowFitsMin()
+    private void EnterOtherTabMode()
     {
-        var current = Size ?? new Vector2(_minWidth, _minHeight);
-        var currentIsAuto = _autoSize.HasValue
-            && MathF.Abs(current.X - _autoSize.Value.X) <= 1f
-            && MathF.Abs(current.Y - _autoSize.Value.Y) <= 1f;
-        var target = current;
-        target.X = _minWidth; // 宽度锁死：窗口宽度始终等于锁定宽度
-        if (current.Y < _minHeight - 0.5f || (currentIsAuto && current.Y > _minHeight + 0.5f))
-            target.Y = _minHeight;
-        if (MathF.Abs(target.X - current.X) <= 0.5f && MathF.Abs(target.Y - current.Y) <= 0.5f)
-            return;
-
-        Size = target;
-        SizeCondition = ImGuiCond.Always;
-        _resetSizeCondition = true;
-        _autoSize = target;
-    }
-
-    /// <summary>设置窗口高度（单位为 ImGui 实际像素，内部换算为 Dalamud 窗口单位）；宽度始终保持锁定宽度。</summary>
-    private void SetWindowHeightPx(float heightPx)
-    {
-        var target = new Vector2(_minWidth, MathF.Max(200f, heightPx) / WindowScale);
-        var current = Size ?? target;
-        if (MathF.Abs(current.X - target.X) <= 0.5f && MathF.Abs(current.Y - target.Y) <= 0.5f)
-            return;
-
-        Size = target;
-        SizeCondition = ImGuiCond.Always;
-        _resetSizeCondition = true;
-        _autoSize = target;
+        _homeTabMode = false;
+        Flags = ImGuiWindowFlags.None;
+        ApplyWindowSizeConstraints();
+        var widthPx = _otherWidthPx > 0f ? _otherWidthPx : DesiredMinWidthPx();
+        var heightPx = _otherHeightPx > 0f ? _otherHeightPx : MathF.Max(_homeHeightPx, OtherTabHeightPx);
+        ForceWindowSizePx(widthPx, heightPx);
     }
 
     /// <summary>
-    /// 页签切换时的高度规则：
-    ///   快捷操作（主页）→ 其他页签：记录主页高度；若主页高度小于 1000px，把窗口高度设为 1000px；若主页高度大于 1000px，保持当前高度不变。
-    ///   其他页签 → 快捷操作：恢复离开主页时记录的主页高度（让它回到按内容动态的紧凑高度；主页高度 ≥1000px 时也恢复为该值）。
-    ///   其他页签之间切换：主页高度小于 1000px 且当前窗口高度不足 1000px 时补到 1000px；否则保持不变。
+    /// 页签切换时的尺寸与拖动规则：
+    ///   快捷操作（主页）：不可拖动，宽度固定为锁定宽度，高度按页内元素动态计算；
+    ///   主页 → 插件列表 / 情景模式：记录主页高度，恢复上次在其他页签的尺寸（未记录过则用 锁定宽度 × max(主页高度, 1000px)），此后可自由拖动宽高；
+    ///   插件列表 ↔ 情景模式：保持当前（可能是用户拖动后的）尺寸，不重置；
+    ///   其他页签 → 主页：记录当前其他页签尺寸，恢复主页固定宽度与按内容动态的高度（不可拖动）。
     /// </summary>
     private void OnTabActivated(int tabIndex)
     {
@@ -233,22 +247,24 @@ internal sealed class MainWindow : Window
 
         if (tabIndex == 0)
         {
-            // 回到主页：恢复离开主页时记录的主页高度（主页高度 <1000 时回到紧凑高度；≥1000 时保持原值）。
-            if (previous > 0 && _homeHeightPx > 0f)
-                SetWindowHeightPx(_homeHeightPx);
+            if (previous > 0)
+            {
+                _otherWidthPx = _mainWindowWidthPx;
+                _otherHeightPx = _mainWindowHeightPx;
+            }
+
+            EnterHomeTabMode();
             return;
         }
 
         if (previous == 0)
             _homeHeightPx = _mainWindowHeightPx;
-        else if (_homeHeightPx <= 0f)
-            _homeHeightPx = _mainWindowHeightPx;
 
-        if (_homeHeightPx < OtherTabHeightPx && _mainWindowHeightPx < OtherTabHeightPx)
-            SetWindowHeightPx(OtherTabHeightPx);
+        if (_homeTabMode)
+            EnterOtherTabMode();
     }
 
-    /// <summary>按当前字体刷新最小宽度（只影响 X 轴/宽度，不触碰高度）。字体/界面缩放变化时自动跟进。</summary>
+    /// <summary>按当前字体刷新最小宽度（只影响主页宽度），主页模式下立即把窗口宽度同步到新的锁定宽度。字体/界面缩放变化时自动跟进。</summary>
     private void RefreshMinWidth()
     {
         var targetMinWidth = MathF.Ceiling(DesiredMinWidthPx() / WindowScale);
@@ -257,14 +273,15 @@ internal sealed class MainWindow : Window
 
         _minWidth = targetMinWidth;
         ApplyWindowSizeConstraints();
-        EnsureWindowFitsMin();
+        if (_homeTabMode)
+            ForceWindowSizePx(DesiredMinWidthPx(), _minHeight * WindowScale);
     }
 
     /// <summary>
-    /// 按快捷操作页的内容总高度动态更新窗口最小高度（只影响 Y 轴/高度），使全部快捷操作元素完整显示（不出现滚动条截断）。
+    /// 按快捷操作页的内容总高度动态更新窗口高度，使全部快捷操作元素完整显示（不出现滚动条截断）。
     /// 计算全部用同一帧的实际像素：窗口总高 − 子窗口高 = 标题栏 + 上下内边距 + 底部统计行预留等固定占用，
     /// 再加上快捷操作内容底部的 Y 坐标（相对 ##pmTabArea 顶部，含顶部页签栏）+ 4px 余量；最后除以 WindowScale 转为
-    /// Dalamud Window.Size 使用的未缩放单位。内容变多时通过 EnsureWindowFitsMin 自动撑高。
+    /// Dalamud Window.Size 使用的未缩放单位。主页不可拖动：每帧保证窗口尺寸等于 锁定宽度 × 该高度，内容增减时立即跟随。
     /// </summary>
     private void UpdateQuickTabMinHeight(float quickContentBottomYPx)
     {
@@ -272,12 +289,19 @@ internal sealed class MainWindow : Window
         var fixedHeightPx = MathF.Max(0f, _mainWindowHeightPx - childHeightPx);
         var neededHeightPx = MathF.Max(200f, quickContentBottomYPx + fixedHeightPx + 4f);
         var targetMinHeight = MathF.Ceiling(neededHeightPx / WindowScale);
-        if (MathF.Abs(targetMinHeight - _minHeight) <= 0.5f)
-            return;
+        var changed = MathF.Abs(targetMinHeight - _minHeight) > 0.5f;
+        if (changed)
+        {
+            _minHeight = targetMinHeight;
+            ApplyWindowSizeConstraints();
+        }
 
-        _minHeight = targetMinHeight;
-        ApplyWindowSizeConstraints();
-        EnsureWindowFitsMin();
+        var targetHeightPx = _minHeight * WindowScale;
+        _homeHeightPx = targetHeightPx;
+        if (_homeTabMode && (changed
+            || MathF.Abs(_mainWindowWidthPx - DesiredMinWidthPx()) > 0.75f
+            || MathF.Abs(_mainWindowHeightPx - targetHeightPx) > 0.75f))
+            ForceWindowSizePx(DesiredMinWidthPx(), targetHeightPx);
     }
 
     public override void Draw()
@@ -294,7 +318,8 @@ internal sealed class MainWindow : Window
 
         AutoRefresh();
 
-        // 记录当前主窗口实际高度（像素），供快捷操作页动态计算最小高度时与子窗口高度作差。
+        // 记录当前主窗口实际宽高（像素）：供快捷操作页动态计算高度时与子窗口高度作差，也用于记录其他页签被拖动后的实际尺寸。
+        _mainWindowWidthPx = ImGui.GetWindowWidth();
         _mainWindowHeightPx = ImGui.GetWindowHeight();
 
         // 统计行（已安装 / 已开启 / 运行中）固定在窗口最下面左下角，首页同一行右下角放「插件安装器」按钮：
@@ -555,7 +580,7 @@ internal sealed class MainWindow : Window
         ImGui.Spacing();
         var persistentEntries = CollectPersistentEntries();
         var persistentRowTop = ImGui.GetCursorScreenPos().Y;
-        var persistentTabHeight = DrawSectionTitleTab("常驻", Gold);
+        var persistentTabHeight = DrawSectionTitleTab("常驻开启", Gold);
         if (persistentEntries.Count > 0)
         {
             SameLineCentered(persistentRowTop, persistentTabHeight, 8f, 20f);
