@@ -16,6 +16,7 @@ internal sealed class MainWindow : Window
     private const float GroupRowActionWidth = 56f;
     private const long AutoRefreshIntervalMs = 1000;
     private const float QuickButtonSpacing = 8f;
+    private const int MinFavoriteColumns = 4;
     private const float PluginIconSize = 46f;
     private const float SwitchWidth = 42f;
     private const float SwitchHeight = 22f;
@@ -79,10 +80,11 @@ internal sealed class MainWindow : Window
     // ---- 常驻管理（开启后显示移除按钮，可把插件移出常驻） ----
     private bool _persistentManageMode;
 
-    // ---- 窗口最小尺寸（首次绘制时按 3 列收藏夹宽度动态计算，之后按实际布局可用宽度校正） ----
+    // ---- 窗口最小尺寸（宽度按 4 个收藏夹条目并排再多一点；高度按快捷操作页全部内容动态计算） ----
     private bool _minWindowApplied;
-    private float _baseMinWidth;
-    private float _extraMinWidth;
+    private float _minWidth;
+    private float _minHeight = 456f;
+    private float _windowChromeHeight = 32f; // 标题栏 + 窗口上下内边距（每帧在 Draw 开头实测）
     private bool _resetSizeCondition;
 
     // ---- 从原生合集导入弹窗 ----
@@ -97,12 +99,12 @@ internal sealed class MainWindow : Window
         _config = config;
         _controller = controller;
 
-        // 紧凑默认尺寸；最小宽度在首次绘制时按「3 列收藏夹略多一点」用实际字体宽度动态计算（见 ApplyInitialWindowMetrics）。
-        Size = new Vector2(720, 456);
+        // 默认/最小尺寸在首次绘制时按实际字体与快捷操作内容动态计算（见 ApplyInitialWindowMetrics / EnsureFavoritesFit / UpdateQuickTabMinHeight）。
+        Size = new Vector2(920, 456);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(720, 456),
+            MinimumSize = new Vector2(920, 456),
             MaximumSize = new Vector2(4096, 2160),
         };
     }
@@ -118,59 +120,83 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 首次绘制时按实际字体估算窗口最小宽度：3 列收藏夹条目并排所需宽度 +
+    /// 首次绘制时按实际字体估算窗口最小宽度：4 列收藏夹条目并排所需宽度 +
     /// 窗口左右内边距 + 竖向滚动条预留 + 少量余量；默认尺寸同步收紧到这个宽度。
-    /// 实际布局里的额外占用（页签缩进、滚动条等）会在 DrawQuickTab 里按真实可用宽度再校正（EnsureThreeFavoritesFit）。
+    /// 实际布局里的额外占用（页签缩进、滚动条等）会在 DrawQuickTab 里按真实可用宽度再校正（EnsureFavoritesFit）。
     /// </summary>
     private void ApplyInitialWindowMetrics()
     {
         _minWindowApplied = true;
         var style = ImGui.GetStyle();
-        _baseMinWidth = MathF.Ceiling(FavoriteChipWidth() * 3f + QuickButtonSpacing * 2f
-                                      + style.WindowPadding.X * 2f + style.ScrollbarSize + 10f);
-        _extraMinWidth = 0f;
+        _minWidth = MathF.Ceiling(FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1)
+                                  + style.WindowPadding.X * 2f + style.ScrollbarSize + 10f);
+        _minHeight = 456f;
         ApplyWindowSizeConstraints();
-        Size = new Vector2(_baseMinWidth, 456f);
+        Size = new Vector2(_minWidth, _minHeight);
     }
 
     private void ApplyWindowSizeConstraints()
     {
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(_baseMinWidth + _extraMinWidth, 456f),
+            MinimumSize = new Vector2(_minWidth, _minHeight),
             MaximumSize = new Vector2(4096f, 2160f),
         };
     }
 
+    /// <summary>约束更新后若当前窗口小于新的最小尺寸，立即把窗口撑到最小尺寸（下一帧恢复普通尺寸条件，不锁死手动拉大）。</summary>
+    private void EnsureWindowAtLeastMin()
+    {
+        var current = Size ?? new Vector2(_minWidth, _minHeight);
+        var targetW = MathF.Max(current.X, _minWidth);
+        var targetH = MathF.Max(current.Y, _minHeight);
+        if (targetW <= current.X + 0.5f && targetH <= current.Y + 0.5f)
+            return;
+
+        Size = new Vector2(targetW, targetH);
+        SizeCondition = ImGuiCond.Always;
+        _resetSizeCondition = true;
+    }
+
     /// <summary>
     /// 按实际布局校正最小宽度：用「窗口宽度 − 页签内容可用宽度」得到窗口内边距、页签缩进与滚动条等固定占用，
-    /// 最小宽度 = 3 个收藏夹条目宽 + 2 个间距 + 固定占用 + 10px 余量，保证最小宽度下收藏夹一行正好放下 3 个条目再多一点。
+    /// 最小宽度 = 4 个收藏夹条目宽 + 3 个间距 + 固定占用 + 10px 余量，保证最小宽度下收藏夹一行正好放下 4 个条目再多一点（与截图一致）。
     /// </summary>
-    private void EnsureThreeFavoritesFit()
+    private void EnsureFavoritesFit()
     {
         var rowWidth = ImGui.GetContentRegionAvail().X;
         if (rowWidth <= 1f)
             return;
 
-        var needed = FavoriteChipWidth() * 3f + QuickButtonSpacing * 2f;
+        var needed = FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1);
         // 当前位于 ##pmTabArea 子窗口内：GetWindowWidth() 是子窗口宽，加上主窗口左右内边距才是完整窗口宽；
         // 子窗口宽 − 行可用宽 = 页签缩进 + 子窗口滚动条等固定占用。
         var chrome = Math.Max(0f, ImGui.GetWindowWidth() - rowWidth) + ImGui.GetStyle().WindowPadding.X * 2f;
-        var targetMin = MathF.Ceiling(needed + chrome + 10f);
-        var newExtra = Math.Max(0f, targetMin - _baseMinWidth);
-        if (newExtra <= _extraMinWidth + 0.5f)
+        var targetMinWidth = MathF.Ceiling(needed + chrome + 10f);
+        if (targetMinWidth <= _minWidth + 0.5f)
             return;
 
-        _extraMinWidth = newExtra;
+        _minWidth = targetMinWidth;
         ApplyWindowSizeConstraints();
-        var minWidth = _baseMinWidth + _extraMinWidth;
-        var currentSize = Size ?? new Vector2(minWidth, 456f);
-        if (currentSize.X < minWidth)
-        {
-            Size = new Vector2(minWidth, currentSize.Y);
-            SizeCondition = ImGuiCond.Always;
-            _resetSizeCondition = true;
-        }
+        EnsureWindowAtLeastMin();
+    }
+
+    /// <summary>
+    /// 按快捷操作页的内容总高度动态更新窗口最小高度，使全部快捷操作元素完整显示（不出现滚动条截断）；
+    /// 内容变多（换行增加）时若当前窗口不够高会自动撑高，内容变少时只放宽最小高度约束、不主动缩小窗口。
+    /// </summary>
+    private void UpdateQuickTabMinHeight(float quickContentBottomY)
+    {
+        var style = ImGui.GetStyle();
+        var footerReserve = ImGui.GetTextLineHeight() + style.ItemSpacing.Y + 2f;
+        // _windowChromeHeight = 窗口总高 − 内容区高，已含标题栏与窗口上下内边距；quickContentBottomY 是相对 ##pmTabArea 顶部的坐标（含顶部页签栏）。
+        var targetMinHeight = MathF.Max(200f, MathF.Ceiling(quickContentBottomY + footerReserve + _windowChromeHeight + 4f));
+        if (MathF.Abs(targetMinHeight - _minHeight) <= 0.5f)
+            return;
+
+        _minHeight = targetMinHeight;
+        ApplyWindowSizeConstraints();
+        EnsureWindowAtLeastMin();
     }
 
     public override void Draw()
@@ -178,7 +204,7 @@ internal sealed class MainWindow : Window
         if (!_minWindowApplied)
             ApplyInitialWindowMetrics();
 
-        // 上次为了立即把窗口撑到新的最小宽度临时用了 Always，下一帧恢复为普通条件，避免锁死用户手动拉大。
+        // 上次为了立即把窗口撑到新的最小尺寸临时用了 Always，下一帧恢复为普通条件，避免锁死用户手动拉大。
         if (_resetSizeCondition)
         {
             SizeCondition = ImGuiCond.FirstUseEver;
@@ -186,6 +212,9 @@ internal sealed class MainWindow : Window
         }
 
         AutoRefresh();
+
+        // 实测窗口固定占用高度（标题栏 + 上下内边距），供快捷操作页动态计算最小高度时使用。
+        _windowChromeHeight = MathF.Max(0f, ImGui.GetWindowHeight() - ImGui.GetContentRegionAvail().Y);
 
         // 统计行（已安装 / 已开启 / 运行中）固定在窗口最下面左下角：先为底部这一行预留高度，
         // 页签内容在子窗口内占满其余高度，表格/列表按子窗口可用高度自适应。
@@ -330,15 +359,20 @@ internal sealed class MainWindow : Window
 
     private void DrawQuickTab()
     {
-        EnsureThreeFavoritesFit();
+        EnsureFavoritesFit();
         var busy = _controller.IsBusy;
         var exclusiveGroups = _config.Groups.Where(g => g.Type == GroupType.Exclusive).ToList();
         var active = GroupPlanner.GetActiveExclusive(_config);
 
-        // ---- 情景模式 ----
-        ImGui.TextColored(Accent, "情景模式");
-        ImGui.SameLine(0f, 10f);
-        ImGui.TextDisabled(active == null ? "当前：无" : $"当前：{active.Name}");
+        // ---- 情景模式（统一页签风格标题；按钮排与「关闭当前情景」水平居中显示） ----
+        var scenarioRowTop = ImGui.GetCursorScreenPos().Y;
+        var scenarioTabHeight = DrawSectionTitleTab("情景模式", Accent);
+        var currentFull = active == null ? "当前：无" : $"当前：{active.Name}";
+        SameLineCentered(scenarioRowTop, scenarioTabHeight, 8f, ImGui.GetTextLineHeight());
+        var currentShow = FitText(currentFull, Math.Max(60f, ImGui.GetContentRegionAvail().X - 4f));
+        ImGui.TextDisabled(currentShow);
+        if (currentShow != currentFull && ImGui.IsItemHovered())
+            ImGui.SetTooltip(currentFull);
         ImGui.Separator();
 
         if (exclusiveGroups.Count == 0)
@@ -347,20 +381,31 @@ internal sealed class MainWindow : Window
         }
         else
         {
-            var lineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
-            var hasPrev = false;
             // 情景按钮统一宽度：按 6 个汉字宽排版；名称超 6 个字符只显示前 4 个 + "..."（悬停看全名）。
-            // 当前激活项不再写“当前”文字，改用绿色高亮底板 + 亮白文字作图形化区分。
+            // 当前激活项不写“当前”文字，改用绿色高亮底板 + 亮白文字作图形化区分；每行按钮水平居中。
             var scenarioButtonWidth = ScenarioButtonWidth();
+            var rowAvail = ImGui.GetContentRegionAvail().X;
+            var rowLeftX = ImGui.GetCursorScreenPos().X;
+            var columns = Math.Max(1, (int)MathF.Floor((rowAvail + QuickButtonSpacing) / (scenarioButtonWidth + QuickButtonSpacing)));
 
             ImGui.BeginDisabled(busy);
-            foreach (var g in exclusiveGroups)
+            for (var index = 0; index < exclusiveGroups.Count; index++)
             {
+                var g = exclusiveGroups[index];
                 var isActive = active != null && active.Id == g.Id;
                 var text = ScenarioNameDisplay.Format(g.Name);
 
-                if (hasPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + scenarioButtonWidth <= lineRight)
+                if (index % columns == 0)
+                {
+                    var countInRow = Math.Min(columns, exclusiveGroups.Count - index);
+                    var rowWidth = countInRow * scenarioButtonWidth + (countInRow - 1) * QuickButtonSpacing;
+                    var rowY = ImGui.GetCursorScreenPos().Y;
+                    ImGui.SetCursorScreenPos(new Vector2(rowLeftX + MathF.Max(0f, (rowAvail - rowWidth) * 0.5f), rowY));
+                }
+                else
+                {
                     ImGui.SameLine(0f, QuickButtonSpacing);
+                }
 
                 if (isActive)
                 {
@@ -379,16 +424,20 @@ internal sealed class MainWindow : Window
 
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui.SetTooltip(isActive ? $"当前情景：{g.Name}" : g.Name);
-
-                hasPrev = true;
             }
             ImGui.EndDisabled();
 
-            // 「关闭当前情景」单独一行，放在情景模式区域最下面。
+            // 「关闭当前情景」单独一行，放在情景模式区域最下面并水平居中。
             ImGui.Spacing();
+            var closeText = "关闭当前情景";
+            var closeWidth = QuickButtonWidth(closeText);
+            var closeRowLeftX = ImGui.GetCursorScreenPos().X;
+            var closeRowY = ImGui.GetCursorScreenPos().Y;
+            var closeRowAvail = ImGui.GetContentRegionAvail().X;
+            ImGui.SetCursorScreenPos(new Vector2(closeRowLeftX + MathF.Max(0f, (closeRowAvail - closeWidth) * 0.5f), closeRowY));
             ImGui.BeginDisabled(active == null || busy);
             PushButtonColors(ButtonOff, ButtonOffHovered, ButtonOffActive);
-            if (ImGui.Button("关闭当前情景##pmQuickDeactivate", new Vector2(QuickButtonWidth("关闭当前情景"), 0f)) && active != null)
+            if (ImGui.Button("关闭当前情景##pmQuickDeactivate", new Vector2(closeWidth, 0f)) && active != null)
                 ExecuteGroupOp($"关闭情景模式「{active.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
             PopButtonColors();
             ImGui.EndDisabled();
@@ -397,13 +446,14 @@ internal sealed class MainWindow : Window
             ImGui.TextWrapped("点击情景即切换：开启该情景的成员，关闭其他互斥集合独有的插件；切换前后都有的插件不动；常驻插件不会被关闭。");
         }
 
-        // ---- 常驻（全局唯一列表：始终开启、优先级最高；没有开关，标题旁图形管理按钮进入管理后可移除） ----
+        // ---- 常驻（统一页签风格标题；全局唯一列表：始终开启、优先级最高；无开关，条目水平居中显示） ----
         ImGui.Spacing();
         var persistentEntries = CollectPersistentEntries();
-        ImGui.TextColored(Gold, "常驻");
+        var persistentRowTop = ImGui.GetCursorScreenPos().Y;
+        var persistentTabHeight = DrawSectionTitleTab("常驻", Gold);
         if (persistentEntries.Count > 0)
         {
-            ImGui.SameLine(0f, 6f);
+            SameLineCentered(persistentRowTop, persistentTabHeight, 8f, 20f);
             if (DrawPersistentManageIconButton(_persistentManageMode))
                 _persistentManageMode = !_persistentManageMode;
         }
@@ -427,27 +477,37 @@ internal sealed class MainWindow : Window
                 ImGui.PopStyleColor();
             }
 
-            var persistentLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
-            var hasPersistentPrev = false;
             var chipWidth = PersistentChipWidth(_persistentManageMode);
-            foreach (var entry in persistentEntries)
+            var rowAvail = ImGui.GetContentRegionAvail().X;
+            var rowLeftX = ImGui.GetCursorScreenPos().X;
+            var columns = Math.Max(1, (int)MathF.Floor((rowAvail + QuickButtonSpacing) / (chipWidth + QuickButtonSpacing)));
+            for (var index = 0; index < persistentEntries.Count; index++)
             {
-                if (hasPersistentPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + chipWidth <= persistentLineRight)
+                if (index % columns == 0)
+                {
+                    var countInRow = Math.Min(columns, persistentEntries.Count - index);
+                    var rowWidth = countInRow * chipWidth + (countInRow - 1) * QuickButtonSpacing;
+                    var rowY = ImGui.GetCursorScreenPos().Y;
+                    ImGui.SetCursorScreenPos(new Vector2(rowLeftX + MathF.Max(0f, (rowAvail - rowWidth) * 0.5f), rowY));
+                }
+                else
+                {
                     ImGui.SameLine(0f, QuickButtonSpacing);
+                }
 
-                DrawPersistentChip(entry, busy, _persistentManageMode);
-                hasPersistentPrev = true;
+                DrawPersistentChip(persistentEntries[index], busy, _persistentManageMode);
             }
         }
 
-        // ---- 收藏夹（全局唯一的特殊合集；放在首页最下面；没有已安装的收藏插件时整段不显示） ----
+        // ---- 收藏夹（统一页签风格标题；全局唯一的特殊合集；放在首页最下面；没有已安装的收藏插件时整段不显示；条目左对齐成列） ----
         var favorites = CollectFavoriteEntries();
         if (favorites.Count > 0)
         {
             ImGui.Spacing();
-            ImGui.TextColored(Favorite, "收藏夹");
-            // 标题不显示数量；管理按钮紧跟「收藏夹」三个字，用排序图标（上下双箭头）表示，不写“管理/取消”文字。
-            ImGui.SameLine(0f, 6f);
+            var favoriteRowTop = ImGui.GetCursorScreenPos().Y;
+            var favoriteTabHeight = DrawSectionTitleTab("收藏夹", Favorite);
+            // 标题不显示数量；管理按钮紧跟标题，用排序图标（上下双箭头）表示，不写“管理/取消”文字。
+            SameLineCentered(favoriteRowTop, favoriteTabHeight, 8f, 20f);
             if (DrawFavoriteManageIconButton(_favoriteManageMode))
             {
                 _favoriteManageMode = !_favoriteManageMode;
@@ -481,6 +541,41 @@ internal sealed class MainWindow : Window
             _favoriteManageMode = false;
             _dragFavoriteIndex = -1;
         }
+
+        // 快捷操作页内容总高度 → 动态更新窗口最小高度，保证全部元素完整显示。
+        UpdateQuickTabMinHeight(ImGui.GetCursorPosY());
+    }
+
+    /// <summary>
+    /// 快捷操作页统一的分区标题“页签”样式（情景模式 / 常驻 / 收藏夹共用同一高度、内边距与文字样式）：
+    /// 圆角底板 + 描边 + 底部强调线 + 居中标题文字。返回页签高度，供 <see cref="SameLineCentered"/> 居中放置右侧附加内容。
+    /// </summary>
+    private static float DrawSectionTitleTab(string title, Vector4 color)
+    {
+        var tabHeight = MathF.Max(24f, ImGui.GetTextLineHeight() + 8f);
+        var textSize = ImGui.CalcTextSize(title);
+        var tabWidth = MathF.Ceiling(textSize.X + 20f);
+        var p0 = ImGui.GetCursorScreenPos();
+        var drawList = ImGui.GetWindowDrawList();
+        var max = p0 + new Vector2(tabWidth, tabHeight);
+        drawList.AddRectFilled(p0, max, ImGui.GetColorU32(new Vector4(color.X, color.Y, color.Z, 0.16f)), 5f);
+        drawList.AddRect(p0, max, ImGui.GetColorU32(new Vector4(color.X, color.Y, color.Z, 0.55f)), 5f);
+        drawList.AddRectFilled(p0 + new Vector2(5f, tabHeight - 2.5f), p0 + new Vector2(tabWidth - 5f, tabHeight - 0.5f),
+            ImGui.GetColorU32(color), 1f);
+        drawList.AddText(p0 + new Vector2(MathF.Round((tabWidth - textSize.X) * 0.5f), MathF.Round((tabHeight - textSize.Y) * 0.5f)),
+            ImGui.GetColorU32(color), title);
+
+        ImGui.SetCursorScreenPos(p0);
+        ImGui.Dummy(new Vector2(tabWidth, tabHeight));
+        return tabHeight;
+    }
+
+    /// <summary>紧跟上一次绘制项（同一行），按行高把后续项垂直居中放置，用于分区页签标题右侧的附加文字 / 图标。</summary>
+    private static void SameLineCentered(float rowTopY, float rowHeight, float spacing, float itemHeight)
+    {
+        ImGui.SameLine(0f, spacing);
+        var pos = ImGui.GetCursorScreenPos();
+        ImGui.SetCursorScreenPos(new Vector2(pos.X, MathF.Round(rowTopY + (rowHeight - itemHeight) * 0.5f)));
     }
 
     /// <summary>收藏夹名称栏固定宽度 = 8 个汉字宽（按当前字体实际像素计算，字体缩放时同步变化）。</summary>
