@@ -2139,7 +2139,6 @@ internal sealed class MainWindow : Window
                         drawList.AddRectFilled(p0, p0 + new Vector2(rowWidth, rowHeight), ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.03f)));
 
                     ImGui.Selectable($"##pmMemberRow_{g.Id}_{internalName}", false, ImGuiSelectableFlags.AllowItemOverlap, new Vector2(rowWidth, rowHeight));
-                    var rowHovered = ImGui.IsItemHovered();
 
                     if (!busy && ImGui.BeginDragDropSource())
                     {
@@ -2181,10 +2180,7 @@ internal sealed class MainWindow : Window
                         ExecuteGroupOp($"从情景模式「{g.Name}」移出「{displayName}」", () => GroupPlanner.RemoveFromGroup(_config, g.Id, internalName));
                     ImGui.EndDisabled();
 
-                    // 仅名称被截断时悬停显示完整名称（不再额外弹出「按住拖动…」等提示）。
-                    if (rowHovered && nameText != displayName && ImGui.GetMousePos().X < removeLeftX - 4f)
-                        ImGui.SetTooltip(displayName);
-
+                    // 成员行不再弹任何悬停提示（包括名称截断时的全名提示）。
                     ImGui.SetCursorScreenPos(new Vector2(p0.X, p0.Y + rowHeight + 2f));
                 }
             }
