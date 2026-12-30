@@ -17,7 +17,6 @@ internal sealed class MainWindow : Window
     private const float GroupRowActionWidth = 56f;
     private const long AutoRefreshIntervalMs = 1000;
     private const float QuickButtonSpacing = 8f;
-    private const float QuickSectionGapPx = 16f; // 首页分区内部标题与内容之间的间距
     private const float QuickSectionDividerBandPx = 8f; // 分组交界分割线占用的垂直间隔带高度（线画在间隔带正中，上下等距且紧凑）
     private const int MinFavoriteColumns = 4;
     private const int ScenarioColumns = 7;
@@ -86,6 +85,10 @@ internal sealed class MainWindow : Window
     private string? _pendingRemovePersistentName;
     private bool _openRemovePersistentPopup;
 
+    // ---- 通用提示弹窗（代替悬停提示/聊天栏提示：错误、忙碌、被锁定原因、导入结果等用模态弹窗明确告知） ----
+    private string? _alertMessage;
+    private bool _openAlertPopup;
+
     // ---- 快捷方式拖动排序（管理） ----
     private bool _favoriteManageMode;
     private int _dragFavoriteIndex = -1;
@@ -117,9 +120,12 @@ internal sealed class MainWindow : Window
     private float _otherWidthPx; // 其他页签上次实际显示的宽度（像素），0 表示尚未调整/记录
     private float _otherHeightPx; // 其他页签上次实际显示的高度（像素），0 表示尚未调整/记录
 
-    /// <summary>底部行预留高度：取统计文字行高与「插件安装器」按钮高度中的较大者，再留出项间距与 2px 余量。</summary>
+    /// <summary>
+    /// 底部行预留高度：取统计文字行高与「插件安装器」按钮高度中的较大者，再留出项间距与 12px 余量。
+    /// 余量用于底部文字/按钮在「顶格分割线 → 窗口下边缘」之间垂直居中后仍完全落在窗口内容区内，避免主窗口出现竖向滚动条。
+    /// </summary>
     private static float FooterReserveHeight() =>
-        MathF.Max(ImGui.GetTextLineHeight(), FooterButtonHeight) + ImGui.GetStyle().ItemSpacing.Y + 2f;
+        MathF.Max(ImGui.GetTextLineHeight(), FooterButtonHeight) + ImGui.GetStyle().ItemSpacing.Y + 12f;
 
     private static float WindowScale => MathF.Max(0.01f, ImGuiHelpers.GlobalScale);
 
@@ -138,7 +144,7 @@ internal sealed class MainWindow : Window
 
         // 默认/最小尺寸在首次绘制时按实际字体与快捷操作内容动态计算（见 ApplyInitialWindowMetrics / UpdateQuickTabMinHeight）。
         // 初始按主页模式处理：不可拖动（NoResize），尺寸锁定，随后由首页内容动态决定高度。
-        Flags = ImGuiWindowFlags.NoResize;
+        Flags = ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoScrollbar;
         Size = new Vector2(920, 456);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
@@ -157,6 +163,10 @@ internal sealed class MainWindow : Window
         _pendingDeleteGroupId = null;
         _pendingRemovePersistentId = null;
         _pendingRemovePersistentName = null;
+        _alertMessage = null;
+        _openAlertPopup = false;
+        if (_controller.InitError != null)
+            ShowNotice("插件管理接口初始化失败，暂时无法管理插件：\n" + _controller.InitError);
         ResetRenameState();
     }
 
@@ -219,7 +229,7 @@ internal sealed class MainWindow : Window
     private void EnterHomeTabMode()
     {
         _homeTabMode = true;
-        Flags = ImGuiWindowFlags.NoResize;
+        Flags = ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoScrollbar;
         ApplyWindowSizeConstraints();
         var heightPx = _homeHeightPx > 0f ? _homeHeightPx : _minHeight * WindowScale;
         ForceWindowSizePx(DesiredMinWidthPx(), heightPx);
@@ -232,7 +242,7 @@ internal sealed class MainWindow : Window
     private void EnterOtherTabMode()
     {
         _homeTabMode = false;
-        Flags = ImGuiWindowFlags.None;
+        Flags = ImGuiWindowFlags.NoScrollbar;
         ApplyWindowSizeConstraints();
         var widthPx = _otherWidthPx > 0f ? _otherWidthPx : DesiredMinWidthPx();
         var heightPx = _otherHeightPx > 0f ? _otherHeightPx : MathF.Max(_homeHeightPx, OtherTabHeightPx);
@@ -289,14 +299,14 @@ internal sealed class MainWindow : Window
     /// <summary>
     /// 按快捷操作页的内容总高度动态更新窗口高度，使全部快捷操作元素完整显示（不出现滚动条截断）。
     /// 计算全部用同一帧的实际像素：窗口总高 − 子窗口高 = 标题栏 + 上下内边距 + 底部统计行预留等固定占用，
-    /// 再加上快捷操作内容底部的 Y 坐标（相对 ##pmTabArea 顶部，含顶部页签栏）+ 4px 余量；最后除以 WindowScale 转为
+    /// 再加上快捷操作内容底部的 Y 坐标（相对 ##pmTabArea 顶部，含顶部页签栏）+ 8px 余量；最后除以 WindowScale 转为
     /// Dalamud Window.Size 使用的未缩放单位。主页不可拖动：每帧保证窗口尺寸等于 锁定宽度 × 该高度，内容增减时立即跟随。
     /// </summary>
     private void UpdateQuickTabMinHeight(float quickContentBottomYPx)
     {
         var childHeightPx = ImGui.GetWindowHeight(); // 当前位于 ##pmTabArea 子窗口内：子窗口实际高度（像素）
         var fixedHeightPx = MathF.Max(0f, _mainWindowHeightPx - childHeightPx);
-        var neededHeightPx = MathF.Max(200f, quickContentBottomYPx + fixedHeightPx + 4f);
+        var neededHeightPx = MathF.Max(200f, quickContentBottomYPx + fixedHeightPx + 8f);
         var targetMinHeight = MathF.Ceiling(neededHeightPx / WindowScale);
         var changed = MathF.Abs(targetMinHeight - _minHeight) > 0.5f;
         if (changed)
@@ -327,6 +337,10 @@ internal sealed class MainWindow : Window
 
         AutoRefresh();
 
+        // 后台操作失败/跳过等需要明确告知的结果，从控制器队列取出并以弹窗显示（不再输出到聊天栏）。
+        while (_controller.TryDequeueNotice(out var controllerNotice))
+            ShowNotice(controllerNotice);
+
         // 记录当前主窗口实际宽高（像素）：供快捷操作页动态计算高度时与子窗口高度作差，也用于记录其他页签被拖动后的实际尺寸。
         _mainWindowWidthPx = ImGui.GetWindowWidth();
         _mainWindowHeightPx = ImGui.GetWindowHeight();
@@ -337,7 +351,9 @@ internal sealed class MainWindow : Window
         var tabAreaHeight = Math.Max(160f, ImGui.GetContentRegionAvail().Y - footerReserve);
 
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
-        var beginTabArea = ImGui.BeginChild("##pmTabArea", new Vector2(0f, tabAreaHeight), false);
+        // 主页永不显示滚动条（高度由内容动态撑开）；其他两个页签保持可滚动。
+        var tabAreaFlags = _activeTabIndex == 0 ? ImGuiWindowFlags.NoScrollbar : ImGuiWindowFlags.None;
+        var beginTabArea = ImGui.BeginChild("##pmTabArea", new Vector2(0f, tabAreaHeight), false, tabAreaFlags);
         ImGui.PopStyleVar();
         if (beginTabArea)
             DrawTabs();
@@ -348,6 +364,7 @@ internal sealed class MainWindow : Window
         DrawDeleteConfirmPopup();
         DrawRemovePersistentConfirmPopup();
         DrawImportPopup();
+        DrawAlertPopup();
     }
 
     // ==================== 顶部与底部 ====================
@@ -380,7 +397,21 @@ internal sealed class MainWindow : Window
         var rowWidth = ImGui.GetContentRegionAvail().X;
         var rowHeight = MathF.Max(ImGui.GetTextLineHeight(), FooterButtonHeight);
         var textLineHeight = ImGui.GetTextLineHeight();
-        var textY = rowTop.Y + MathF.Round((rowHeight - textLineHeight) * 0.5f);
+
+        // 底部统计文本上方加一条顶格分割线：从窗口左边缘到右边缘横跨整个窗口宽度（不受内容左右内边距限制）。
+        var windowPos = ImGui.GetWindowPos();
+        var windowWidth = ImGui.GetWindowSize().X;
+        var windowHeight = ImGui.GetWindowSize().Y;
+        var footerLineY = MathF.Round(rowTop.Y);
+        ImGui.GetWindowDrawList().AddLine(
+            new Vector2(windowPos.X, footerLineY),
+            new Vector2(windowPos.X + windowWidth, footerLineY),
+            ImGui.GetColorU32(ImGuiCol.Separator), 1f);
+
+        // 统计文本与「插件安装器」按钮在「分割线 → 窗口下边缘」之间的底部区域内整体垂直居中。
+        var footerBandHeight = MathF.Max(rowHeight, windowPos.Y + windowHeight - footerLineY);
+        var contentTopY = footerLineY + MathF.Round((footerBandHeight - rowHeight) * 0.5f);
+        var textY = contentTopY + MathF.Round((rowHeight - textLineHeight) * 0.5f);
 
         // 首页右下角按钮尺寸：与快捷操作页其他按钮/条目同款带边框圆角长方形，只是高度紧凑为 24px。
         var showInstallerButton = _activeTabIndex == 0;
@@ -396,8 +427,6 @@ internal sealed class MainWindow : Window
         var statsMaxWidth = Math.Max(80f, rowWidth - installerAreaWidth - busyWidth);
         ImGui.SetCursorScreenPos(new Vector2(rowLeft, textY));
         ImGui.TextDisabled(FitText(stats, statsMaxWidth));
-        if (ImGui.IsItemHovered() && ImGui.CalcTextSize(stats).X > statsMaxWidth)
-            ImGui.SetTooltip(stats);
 
         if (busy)
         {
@@ -408,7 +437,7 @@ internal sealed class MainWindow : Window
 
         if (showInstallerButton)
         {
-            var buttonPos = new Vector2(rowLeft + rowWidth - installerWidth, rowTop.Y + MathF.Round((rowHeight - FooterButtonHeight) * 0.5f));
+            var buttonPos = new Vector2(rowLeft + rowWidth - installerWidth, contentTopY + MathF.Round((rowHeight - FooterButtonHeight) * 0.5f));
             ImGui.SetCursorScreenPos(buttonPos);
             var clicked = DrawQuickCardButton(
                 "##pmOpenPluginInstaller",
@@ -419,8 +448,6 @@ internal sealed class MainWindow : Window
                 new Vector4(0.17f, 0.19f, 0.26f, 0.98f),
                 true,
                 FooterButtonHeight);
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("关闭本窗口并打开卫月原生插件安装器");
             if (clicked)
             {
                 IsOpen = false;
@@ -435,7 +462,6 @@ internal sealed class MainWindow : Window
         {
             ImGui.Spacing();
             ImGui.TextColored(Red, _controller.InitError);
-            ImGui.TextWrapped("当前 Dalamud 版本的内部插件管理接口与本插件不匹配，暂时无法管理插件。请查看 Dalamud 日志或联系插件作者更新。");
             return;
         }
 
@@ -559,6 +585,30 @@ internal sealed class MainWindow : Window
         ImGui.EndPopup();
     }
 
+    /// <summary>通用模态提示弹窗：显示错误、忙碌、被锁定原因、导入结果等必须让用户明确看到的信息（代替悬停提示与聊天栏提示）。</summary>
+    private void DrawAlertPopup()
+    {
+        if (_openAlertPopup)
+        {
+            ImGui.OpenPopup("提示##pmAlertPopup");
+            _openAlertPopup = false;
+        }
+
+        if (!ImGui.BeginPopupModal("提示##pmAlertPopup", ImGuiWindowFlags.AlwaysAutoResize))
+            return;
+
+        ImGui.TextColored(Accent, "插件管理器");
+        ImGui.TextWrapped(_alertMessage ?? string.Empty);
+        ImGui.Spacing();
+        if (ImGui.Button("确定##pmAlertOk", new Vector2(110f, 0f)))
+        {
+            _alertMessage = null;
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
+    }
+
     // ==================== 快捷操作页 ====================
 
     private void DrawQuickTab()
@@ -576,15 +626,9 @@ internal sealed class MainWindow : Window
         SameLineCentered(scenarioRowTop, scenarioTabHeight, 8f, ImGui.GetTextLineHeight());
         var currentShow = FitText(currentFull, Math.Max(60f, ImGui.GetContentRegionAvail().X - 4f));
         ImGui.TextDisabled(currentShow);
-        if (currentShow != currentFull && ImGui.IsItemHovered())
-            ImGui.SetTooltip(currentFull);
         ImGui.Spacing();
 
-        if (exclusiveGroups.Count == 0)
-        {
-            ImGui.TextDisabled("还没有情景模式。到「情景模式」页新建集合并添加插件后，这里会出现一键切换按钮。");
-        }
-        else
+        if (exclusiveGroups.Count > 0)
         {
             // 情景按钮统一宽度：按「7 个按钮 + 6 个间距 = 内容区宽度」反算，7 个恰好铺满一行并与快捷方式/常驻左右对齐；
             // 名称超 6 个字符只显示前 4 个 + "..."（悬停看全名）。全部采用快捷方式同款带边框圆角长方形，
@@ -618,8 +662,6 @@ internal sealed class MainWindow : Window
                 if (clicked && !isActive)
                     ExecuteGroupOp($"切换到情景模式「{g.Name}」", () => GroupPlanner.SwitchExclusive(_config, g.Id));
 
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ShowScenarioTooltip(g, isActive);
             }
 
             // 当前激活情景模式「通过情景模式打开」的插件列表：放在模式切换按钮与「关闭当前情景模式」按钮之间（同组内不用分割线）；
@@ -631,12 +673,14 @@ internal sealed class MainWindow : Window
             if (scenarioOpenedEntries.Count > 0)
             {
                 ImGui.Spacing();
-                var openedChipWidth = PersistentChipWidth();
+                // 情景模式打开的插件列表沿用常驻开启条目样式，每行 4 个，4 列宽度按（内容区宽度 − 3 个间距）÷ 4 反算后每项再减 6px
+                // （默认字体 240 − 6 = 234px），4 个条目加间距的网格块居中显示，左右各留 12px 空白。
+                var openedChipWidth = FavoriteChipWidth() - 6f;
                 var openedContentLeftX = ImGui.GetCursorScreenPos().X;
                 var openedContentWidth = GridContentWidth();
 
-                // 列表上方居中文本「当前模式插件：」
-                const string scenarioOpenedLabel = "当前模式插件：";
+                // 列表上方居中文本「当前模式插件」
+                const string scenarioOpenedLabel = "当前模式插件";
                 var labelWidth = ImGui.CalcTextSize(scenarioOpenedLabel).X;
                 var labelCursorY = ImGui.GetCursorScreenPos().Y;
                 ImGui.SetCursorScreenPos(new Vector2(openedContentLeftX + (openedContentWidth - labelWidth) * 0.5f, labelCursorY));
@@ -655,7 +699,7 @@ internal sealed class MainWindow : Window
                     for (var col = 0; col < rowCount; col++)
                     {
                         ImGui.SetCursorScreenPos(new Vector2(openedBlockStartX + col * (openedChipWidth + QuickButtonSpacing), openedRowY));
-                        DrawPersistentChip(scenarioOpenedEntries[rowStart + col], busy, false);
+                        DrawPersistentChip(scenarioOpenedEntries[rowStart + col], busy, false, openedChipWidth);
                     }
                 }
             }
@@ -680,8 +724,7 @@ internal sealed class MainWindow : Window
         // 情景模式区域与「常驻开启」区域之间的分割线（上下等距，垂直居中于两组之间）。
         DrawQuickSectionDivider(quickContentLeftX);
 
-        // ---- 常驻开启（纯文字彩色标题，无外框；与上一组之间加大间距；全局唯一列表：始终开启、优先级最高） ----
-        ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
+        // ---- 常驻开启（纯文字彩色标题，无外框；标题与上方分割线的距离和快捷方式标题保持一致；全局唯一列表：始终开启、优先级最高） ----
         var persistentEntries = CollectPersistentEntries();
         var persistentRowTop = ImGui.GetCursorScreenPos().Y;
         var persistentTabHeight = DrawSectionTitleTab("常驻开启", Gold);
@@ -698,19 +741,8 @@ internal sealed class MainWindow : Window
 
         ImGui.Spacing();
 
-        if (persistentEntries.Count == 0)
+        if (persistentEntries.Count > 0)
         {
-            ImGui.TextDisabled("还没有常驻开启插件。在「插件列表」点插件行的「合集管理」，勾选「设为常驻开启」后这里会显示（始终开启、优先级最高）。");
-        }
-        else
-        {
-            if (_persistentManageMode)
-            {
-                ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-                ImGui.TextWrapped("点击条目右侧的红色叉号即可把插件移出常驻开启（移出后不再强制保持开启）；再次点击标题旁的垃圾桶图标结束管理。");
-                ImGui.PopStyleColor();
-            }
-
             // 常驻条目统一宽度：按「5 个条目 + 4 个间距 = 内容区宽度」反算，5 个恰好铺满一行并与情景/快捷方式左右对齐；
             // 条目名称紧跟图标左对齐（见 DrawPersistentChip）。
             var chipWidth = PersistentChipWidth();
@@ -744,13 +776,6 @@ internal sealed class MainWindow : Window
 
             ImGui.Spacing();
 
-            if (_favoriteManageMode)
-            {
-                ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-                ImGui.TextWrapped("按住快捷方式条目拖到另一个条目上即可调整顺序；再次点击标题旁的排序图标结束拖动调整。");
-                ImGui.PopStyleColor();
-            }
-
             // 快捷方式条目：固定 4 列网格，4 个条目 + 3 个间距正好等于内容区宽度（与情景 7 列、常驻 5 列左右边缘对齐）。
             var itemWidth = FavoriteChipWidth();
             var rowLeftX = ImGui.GetCursorScreenPos().X;
@@ -772,34 +797,6 @@ internal sealed class MainWindow : Window
 
         // 快捷操作页内容总高度 → 动态更新窗口最小高度，保证全部元素完整显示。
         UpdateQuickTabMinHeight(ImGui.GetCursorPosY());
-    }
-
-    /// <summary>
-    /// 悬停情景模式按钮时的提示文本：第一行为情景名称（当前情景带前缀），下面是成员插件列表（每个一行，显示插件名，
-    /// 未安装的成员回退为内部名）；悬停即可预览该情景包含哪些插件，不必点开「情景模式」页。
-    /// </summary>
-    private void ShowScenarioTooltip(PluginGroup g, bool isActive)
-    {
-        var builder = new System.Text.StringBuilder();
-        if (isActive)
-            builder.Append("当前情景模式：");
-        builder.Append(g.Name);
-
-        if (g.Plugins.Count == 0)
-        {
-            builder.Append("\n暂无成员插件");
-        }
-        else
-        {
-            builder.Append($"\n成员插件（{g.Plugins.Count} 个）：");
-            foreach (var internalName in g.Plugins)
-            {
-                var entry = FindEntry(internalName);
-                builder.Append("\n· ").Append(entry?.Name ?? internalName);
-            }
-        }
-
-        ImGui.SetTooltip(builder.ToString());
     }
 
     /// <summary>
@@ -892,12 +889,6 @@ internal sealed class MainWindow : Window
     private static float PersistentChipWidth() =>
         (GridContentWidth() - QuickButtonSpacing * (PersistentColumns - 1)) / PersistentColumns;
 
-    /// <summary>常驻条目名称栏可用宽度 = 条目宽 − 内边距/图标/间距/外链按钮（管理模式再扣删除叉号）后的剩余宽度，随字体缩放。</summary>
-    private static float PersistentNameMaxWidth(bool manageMode) =>
-        MathF.Max(20f, PersistentChipWidth()
-            - (FavoriteChipPadding * 2f + FavoriteIconSize + 6f + 6f + OpenUiButtonSize
-               + (manageMode ? 6f + PersistentChipDeleteSize : 0f)));
-
     /// <summary>快捷方式条目内「打开设置/主页」按钮相对条目左上角的位置（位于名称栏与开关之间）。</summary>
     private static Vector2 FavoriteOpenUiButtonOffset(float width, float height) =>
         new(width - FavoriteChipPadding - FavoriteSwitchWidth - 8f - OpenUiButtonSize, MathF.Round((height - OpenUiButtonSize) * 0.5f));
@@ -923,8 +914,6 @@ internal sealed class MainWindow : Window
     }
 
     private static string FavoriteDisplayName(string name) => ChipDisplayName(name, FavoriteNameMaxWidth());
-
-    private static string PersistentDisplayName(string name, bool manageMode) => ChipDisplayName(name, PersistentNameMaxWidth(manageMode));
 
     /// <summary>按配置顺序收集「已安装且非自身」的常驻插件（未安装的常驻项不显示）。</summary>
     private List<PluginEntry> CollectPersistentEntries()
@@ -1074,17 +1063,17 @@ internal sealed class MainWindow : Window
                 ImGui.EndDragDropTarget();
             }
 
-            if (chipHovered)
-                ImGui.SetTooltip(nameText != p.Name ? p.Name + "\n按住拖动调整快捷方式顺序" : "按住拖动调整快捷方式顺序");
             return;
         }
 
         // 普通模式：图形化开关是唯一可点击区域（状态完全用颜色与圆钮位置表达）。
         ImGui.SetCursorScreenPos(switchPos);
-        var clicked = DrawToggleSwitch($"##pmFavToggle_{p.InternalName}", isOn, canToggle, out var hovered, FavoriteSwitchWidth, FavoriteSwitchHeight);
-        if (hovered)
-            ImGui.SetTooltip(BuildToggleTooltip(p, busy, locked, holders));
-        if (clicked)
+        var clicked = DrawToggleSwitch($"##pmFavToggle_{p.InternalName}", isOn, canToggle, out _, FavoriteSwitchWidth, FavoriteSwitchHeight);
+        if (clicked && !canToggle)
+        {
+            ShowNotice(BuildToggleTooltip(p, busy, locked, holders));
+        }
+        else if (clicked)
         {
             var target = !isOn;
             try
@@ -1099,11 +1088,6 @@ internal sealed class MainWindow : Window
             }
         }
 
-        // 名称被缩写或截断时，悬停名称区域显示完整名称（开关/外链按钮区域的提示由控件自己给出）。
-        var nameAreaRight = FavoriteChipPadding + FavoriteIconSize + 6f + FavoriteNameMaxWidth();
-        if (nameText != p.Name && ImGui.IsMouseHoveringRect(p0, p0 + new Vector2(nameAreaRight, height)))
-            ImGui.SetTooltip(p.Name);
-
         // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响开关点击。
         ImGui.SetCursorScreenPos(p0);
         ImGui.Dummy(size);
@@ -1114,10 +1098,13 @@ internal sealed class MainWindow : Window
     /// 名称紧跟图标左对齐；常驻即始终开启，所以没有开关、宽度更窄（不显示开关文字，也不可切换开关）。
     /// 普通模式只展示；管理模式下条目右侧出现红色圆形叉号按钮，点击把该插件移出常驻（不再强制保持开启）。
     /// </summary>
-    private void DrawPersistentChip(PluginEntry p, bool busy, bool manageMode)
+    private void DrawPersistentChip(PluginEntry p, bool busy, bool manageMode, float widthOverride = 0f)
     {
-        var nameText = PersistentDisplayName(p.Name, manageMode);
-        var width = PersistentChipWidth();
+        var width = widthOverride > 0f ? widthOverride : PersistentChipWidth();
+        var nameMaxWidth = MathF.Max(20f, width
+            - (FavoriteChipPadding * 2f + FavoriteIconSize + 6f + 6f + OpenUiButtonSize
+               + (manageMode ? 6f + PersistentChipDeleteSize : 0f)));
+        var nameText = ChipDisplayName(p.Name, nameMaxWidth);
         const float height = FavoriteChipHeight;
         var size = new Vector2(width, height);
         var p0 = ImGui.GetCursorScreenPos();
@@ -1146,7 +1133,7 @@ internal sealed class MainWindow : Window
         }
 
         // 名称：与快捷方式条目一致，紧跟图标左对齐（图标右侧 6px 起），文本颜色/字号也与快捷方式「开启」状态完全一致；
-        // 名称可占宽度已由 PersistentNameMaxWidth 限制在图标右侧与外链/删除按钮左侧之间（过长会先缩写再省略）。
+        // 名称可占宽度由条目宽反算并限制在图标右侧与外链/删除按钮左侧之间（过长会先缩写再省略）。
         var openOffset = PersistentOpenUiButtonOffset(width, height, manageMode);
         var textAreaLeft = FavoriteChipPadding + FavoriteIconSize + 6f;
         var textAreaRight = openOffset.X - 6f;
@@ -1161,9 +1148,7 @@ internal sealed class MainWindow : Window
             // 管理模式：右侧红色圆形叉号（唯一可点击区域），点击把该插件移出常驻。
             var delPos = p0 + new Vector2(width - FavoriteChipPadding - PersistentChipDeleteSize, MathF.Round((height - PersistentChipDeleteSize) * 0.5f));
             ImGui.SetCursorScreenPos(delPos);
-            var clicked = DrawPersistentDeleteButton($"##pmPersistentDelete_{p.InternalName}", PersistentChipDeleteSize, out var delHovered);
-            if (delHovered)
-                ImGui.SetTooltip(busy ? "正在执行其他操作，请稍候" : $"移出常驻开启「{p.Name}」");
+            var clicked = DrawPersistentDeleteButton($"##pmPersistentDelete_{p.InternalName}", PersistentChipDeleteSize, out _);
             if (clicked && !busy)
             {
                 // 先弹窗确认，确认后再真正移出常驻开启（避免误点红色叉号立即移除）。
@@ -1172,10 +1157,6 @@ internal sealed class MainWindow : Window
                 _openRemovePersistentPopup = true;
             }
         }
-
-        // 名称被缩写或截断时，悬停名称区域显示完整名称（删除按钮区域的提示由按钮自己给出）。
-        if (nameText != p.Name && ImGui.IsMouseHoveringRect(p0, p0 + new Vector2(textAreaRight, height)))
-            ImGui.SetTooltip(p.Name);
 
         // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响删除点击。
         ImGui.SetCursorScreenPos(p0);
@@ -1223,9 +1204,6 @@ internal sealed class MainWindow : Window
         drawList.AddLine(new Vector2(pos.X + 8.8f, pos.Y + 9.2f), arrowTip, color, 1.7f);
         drawList.AddLine(arrowTip, new Vector2(pos.X + 9.6f, arrowTip.Y), color, 1.7f);
         drawList.AddLine(arrowTip, new Vector2(arrowTip.X, pos.Y + 8.4f), color, 1.7f);
-
-        if (hovered)
-            ImGui.SetTooltip(!p.IsLoaded ? "插件未加载，无法打开" : "打开插件");
 
         // 插件没有设置/主页或未加载时点击静默无动作，不再向聊天栏输出提示。
         if (clicked)
@@ -1311,14 +1289,20 @@ internal sealed class MainWindow : Window
         var tableFlags = ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable | ImGuiTableFlags.BordersInnerV
                          | ImGuiTableFlags.SizingStretchProp;
         var tableSize = new Vector2(0f, Math.Max(140f, ImGui.GetContentRegionAvail().Y - 4f));
+        // 表头标题行始终带一层可见的深蓝底色（不再依赖滚动条/外侧竖线来区分标题与右侧区域）。
+        ImGui.PushStyleColor(ImGuiCol.TableHeaderBg, new Vector4(0.16f, 0.21f, 0.30f, 0.95f));
         if (!ImGui.BeginTable("##pmPluginTable", 2, tableFlags, tableSize))
+        {
+            ImGui.PopStyleColor();
             return;
+        }
 
         // 冻结表头行：只有插件行参与滚动，列标题固定在上方。
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("插件", ImGuiTableColumnFlags.WidthStretch, 4.2f);
         ImGui.TableSetupColumn("状态", ImGuiTableColumnFlags.WidthStretch, 1.8f);
         ImGui.TableHeadersRow();
+        ImGui.PopStyleColor();
 
         var busy = _controller.IsBusy;
         if (filtered.Count == 0)
@@ -1397,8 +1381,6 @@ internal sealed class MainWindow : Window
         var used = 0f;
         var nameText = FitText(p.Name, textWidth * 0.58f);
         ImGui.TextUnformatted(nameText);
-        if (ImGui.IsItemHovered() && nameText.Length < p.Name.Length)
-            ImGui.SetTooltip(p.Name);
         used += ImGui.CalcTextSize(nameText).X;
 
         var versionText = p.Version?.Trim() ?? string.Empty;
@@ -1429,16 +1411,12 @@ internal sealed class MainWindow : Window
         {
             ImGui.SameLine(0f, 10f);
             ImGui.TextColored(Dim, FitText(source, sourceMaxWidth));
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(source);
         }
 
         // 第二行：作者 + 一句话简介
         var author = string.IsNullOrWhiteSpace(p.Manifest?.Author) ? "未知作者" : p.Manifest!.Author!.Trim();
         var authorText = FitText(author, textWidth * 0.4f);
         ImGui.TextColored(Gray, authorText);
-        if (ImGui.IsItemHovered() && authorText.Length < author.Length)
-            ImGui.SetTooltip(author);
         var authorWidth = ImGui.CalcTextSize(authorText).X;
 
         var punchline = FirstLine(p.Manifest?.Punchline);
@@ -1449,8 +1427,6 @@ internal sealed class MainWindow : Window
             {
                 ImGui.SameLine(0f, 8f);
                 ImGui.TextColored(Dim, FitText(punchline, punchMaxWidth));
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(punchline);
             }
         }
 
@@ -1470,11 +1446,14 @@ internal sealed class MainWindow : Window
         var yOffset = Math.Max(0f, (PluginIconSize - SwitchHeight) * 0.5f);
         ImGui.SetCursorScreenPos(new Vector2(start.X, start.Y + yOffset));
 
-        var clicked = DrawToggleSwitch($"##pmToggle_{p.InternalName}", isChecked, !disabled, out var switchHovered);
-        if (switchHovered)
-            ImGui.SetTooltip(BuildToggleTooltip(p, busy, locked, holders));
+        var clicked = DrawToggleSwitch($"##pmToggle_{p.InternalName}", isChecked, !disabled, out _);
 
-        if (clicked)
+        if (clicked && disabled)
+        {
+            // 禁用的开关（被常驻开启/当前情景锁定、忙碌、管理器自身等）点击后以弹窗明确说明原因。
+            ShowNotice(BuildToggleTooltip(p, busy, locked, holders));
+        }
+        else if (clicked)
         {
             var target = !isChecked;
             try
@@ -1514,7 +1493,8 @@ internal sealed class MainWindow : Window
 
         ImGui.InvisibleButton(id, size);
         hovered = ImGui.IsItemHovered(enabled ? ImGuiHoveredFlags.None : ImGuiHoveredFlags.AllowWhenDisabled);
-        var clicked = enabled && ImGui.IsItemClicked();
+        // 禁用态也返回点击：调用方据此弹出明确的不可操作原因弹窗（代替原来的悬停提示）。
+        var clicked = ImGui.IsItemClicked();
 
         DrawToggleSwitchVisual(min, value, enabled, hovered, width, height);
         return clicked;
@@ -1630,8 +1610,6 @@ internal sealed class MainWindow : Window
             var showText = FitText(fullText, maxWidth);
             ImGui.AlignTextToFramePadding();
             ImGui.TextColored(anyScenarioActive ? Teal : Dim, showText);
-            if (showText != fullText && ImGui.IsItemHovered())
-                ImGui.SetTooltip(fullText);
             drew = true;
         }
 
@@ -1654,14 +1632,10 @@ internal sealed class MainWindow : Window
             ImGui.OpenPopup(popupId);
         ImGui.EndDisabled();
 
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("管理该插件：是否常驻开启、属于哪些情景模式、是否加入快捷方式");
-
         if (!ImGui.BeginPopup(popupId))
             return;
 
         ImGui.TextColored(Accent, FitText(p.Name, 300f));
-        ImGui.TextDisabled("勾选即加入、取消即移出；常驻开启与快捷方式全局唯一");
         ImGui.Separator();
 
         // 顺序：常驻 → 快捷方式 → 情景模式（快捷方式在情景模式上方）。
@@ -1689,9 +1663,6 @@ internal sealed class MainWindow : Window
                 ExecuteGroupOp($"移除常驻开启「{p.Name}」", () => GroupPlanner.RemovePersistent(_config, p.InternalName));
         }
         ImGui.EndDisabled();
-
-        ImGui.SameLine(0f, 10f);
-        ImGui.TextDisabled("始终开启、优先级最高（与快捷方式互斥）");
     }
 
     /// <summary>
@@ -1726,9 +1697,6 @@ internal sealed class MainWindow : Window
             }
         }
         ImGui.EndDisabled();
-
-        ImGui.SameLine(0f, 10f);
-        ImGui.TextDisabled("显示在快捷操作页，可随时开关（与常驻开启互斥）");
     }
 
     /// <summary>合集管理弹窗里的「情景模式」区：勾选加入/取消移出当前插件。</summary>
@@ -1738,10 +1706,7 @@ internal sealed class MainWindow : Window
         ImGui.TextColored(Teal, "情景模式");
 
         if (groups.Count == 0)
-        {
-            ImGui.TextDisabled("（还没有情景模式，可在「情景模式」页新建）");
             return;
-        }
 
         ImGui.BeginDisabled(busy);
         foreach (var g in groups)
@@ -1826,14 +1791,10 @@ internal sealed class MainWindow : Window
         ImGui.SameLine(0f, 8f);
         if (ImGui.Button("重新应用分组规则##pmReapply", new Vector2(148f, 0f)))
             ExecuteGroupOp("重新应用分组规则", () => GroupPlanner.Reapply(_config));
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("按当前常驻开启列表与当前情景重新同步受管插件的开关（常驻开启始终开启）；未受管插件不受影响。");
 
         ImGui.SameLine(0f, 8f);
         if (ImGui.Button("从插件合集导入##pmImportOpen", new Vector2(138f, 0f)))
             OpenImportDialog();
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("从卫月原生「合集」导入为情景模式；只取其中已启用且已安装的插件，新情景默认不激活");
 
         ImGui.EndDisabled();
 
@@ -1986,8 +1947,6 @@ internal sealed class MainWindow : Window
             var nameText = FitText(g.Name, nameMaxWidth);
             var nameColor = isOn ? Teal : normalName;
             drawList.AddText(new Vector2(p0.X + 10f, textY), ImGui.GetColorU32(nameColor), nameText);
-            if (nameText.Length < g.Name.Length && ImGui.IsMouseHoveringRect(p0, new Vector2(p0.X + actionX - 6f, p0.Y + GroupRowHeight)))
-                ImGui.SetTooltip(g.Name);
 
             // 行内操作按钮：靠右对齐（后绘制且 Selectable 允许重叠，点击优先命中按钮）。
             ImGui.SetCursorScreenPos(new Vector2(p0.X + actionX, MathF.Round(centerY - frameHeight * 0.5f)));
@@ -2016,7 +1975,7 @@ internal sealed class MainWindow : Window
     private void DrawEmptyDetail()
     {
         ImGui.Spacing();
-        ImGui.TextDisabled("在左侧选择一个情景模式，或在顶部工具条新建一个。");
+
     }
 
     private void DrawGroupDetail(PluginGroup g)
@@ -2103,17 +2062,13 @@ internal sealed class MainWindow : Window
         ImGui.SameLine(0f, 8f);
         ImGui.TextDisabled($"{g.Plugins.Count} 个");
 
-        ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-        ImGui.TextWrapped("在「插件列表 → 合集管理」里勾选本情景可加入成员；按住成员行拖到另一行上即可调整成员顺序；移出正持有它的情景会立即关闭该插件（常驻开启插件不受影响）。");
-        ImGui.PopStyleColor();
-
         var membersHeight = Math.Max(100f, ImGui.GetContentRegionAvail().Y - 4f);
         var membersId = $"##pmMembers_{g.Id}";
         if (ImGui.BeginChild(membersId, new Vector2(0f, membersHeight), true))
         {
             if (g.Plugins.Count == 0)
             {
-                ImGui.TextDisabled("暂无成员。到「插件列表」页点击插件行的「合集管理」，勾选本情景即可加入。");
+                ImGui.TextDisabled("暂无成员。");
             }
             else
             {
@@ -2260,7 +2215,6 @@ internal sealed class MainWindow : Window
 
         ImGui.TextColored(Accent, "从卫月原生「合集」导入为情景模式");
         ImGui.PushStyleColor(ImGuiCol.Text, Gray);
-        ImGui.TextWrapped("只导入所选合集中「已启用且当前已安装」的插件；每个所选合集导入为一个新的情景模式（默认未激活，不会立刻改变插件状态）。名称重复时自动追加 (2)、(3)…");
         ImGui.PopStyleColor();
         ImGui.Spacing();
 
@@ -2368,12 +2322,12 @@ internal sealed class MainWindow : Window
             ResetRenameState();
 
             var skipped = outcomes.Count - created.Count;
-            var summary = $"导入完成：新建 {created.Count} 个情景模式" + (skipped > 0 ? $"，跳过 {skipped} 个（详情见日志）" : string.Empty);
-            _controller.Notify(summary);
+            var summary = $"导入完成：新建 {created.Count} 个情景模式" + (skipped > 0 ? $"，跳过 {skipped} 个" : string.Empty);
+            ShowNotice(summary);
         }
         else
         {
-            _controller.Notify("导入未完成：所选合集没有可导入的已安装插件（详情见日志）");
+            ShowNotice("导入未完成：所选合集没有可导入的已安装插件");
         }
     }
 
@@ -2442,7 +2396,11 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>无底部状态栏后，提示统一发到聊天栏（并写入日志）。</summary>
-    private void ShowNotice(string message) => _controller.Notify(message);
+    private void ShowNotice(string message)
+    {
+        _alertMessage = message;
+        _openAlertPopup = true;
+    }
 
     /// <summary>退出名称编辑状态（也用于切换选中集合、删除/新建集合、关闭窗口时复位）。</summary>
     private void ResetRenameState()
@@ -2502,8 +2460,6 @@ internal sealed class MainWindow : Window
         var max = min + new Vector2(size, size);
         var clicked = ImGui.InvisibleButton("##pmPersistentManage", new Vector2(size, size));
         var hovered = ImGui.IsItemHovered();
-        if (hovered)
-            ImGui.SetTooltip(active ? "结束管理（退出移除常驻开启）" : "管理常驻开启插件（移除常驻开启）");
 
         var drawList = ImGui.GetWindowDrawList();
         if (active)
@@ -2546,8 +2502,6 @@ internal sealed class MainWindow : Window
         var max = min + new Vector2(size, size);
         var clicked = ImGui.InvisibleButton("##pmFavManage", new Vector2(size, size));
         var hovered = ImGui.IsItemHovered();
-        if (hovered)
-            ImGui.SetTooltip(active ? "结束管理（退出拖动排序）" : "管理快捷方式（拖动排序）");
 
         var drawList = ImGui.GetWindowDrawList();
         if (active)
@@ -2589,8 +2543,6 @@ internal sealed class MainWindow : Window
         var max = min + new Vector2(size, size);
         var clicked = ImGui.InvisibleButton(id, new Vector2(size, size));
         var hovered = ImGui.IsItemHovered();
-        if (hovered)
-            ImGui.SetTooltip("修改名称");
 
         var drawList = ImGui.GetWindowDrawList();
         if (hovered)

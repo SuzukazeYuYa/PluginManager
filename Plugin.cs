@@ -21,8 +21,7 @@ public sealed class Plugin : IDalamudPlugin
     public Plugin(
         IDalamudPluginInterface pluginInterface,
         ICommandManager commands,
-        IPluginLog log,
-        IChatGui chat)
+        IPluginLog log)
     {
         _pluginInterface = pluginInterface;
         _commands = commands;
@@ -31,7 +30,7 @@ public sealed class Plugin : IDalamudPlugin
         config.Initialize(pluginInterface);
         config.Normalize();
 
-        var controller = new PluginManagerController(pluginInterface, config, log, chat);
+        var controller = new PluginManagerController(pluginInterface, config, log);
         controller.Refresh();
 
         _window = new MainWindow(config, controller, () => _commands.ProcessCommand("/xlplugins"));

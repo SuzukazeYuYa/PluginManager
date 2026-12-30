@@ -19,20 +19,20 @@ internal sealed class PluginManagerController
 {
     private readonly Configuration _config;
     private readonly IPluginLog _log;
-    private readonly IChatGui _chat;
     private readonly DalamudBridge? _bridge;
     private readonly string _selfInternalName;
+    private readonly object _noticeLock = new();
+    private readonly Queue<string> _pendingNotices = new();
 
     private volatile List<PluginEntry> _plugins = new();
 
     private int _busy;
     private volatile string _statusLine = "就绪";
 
-    public PluginManagerController(IDalamudPluginInterface pi, Configuration config, IPluginLog log, IChatGui chat)
+    public PluginManagerController(IDalamudPluginInterface pi, Configuration config, IPluginLog log)
     {
         _config = config;
         _log = log;
-        _chat = chat;
         _selfInternalName = pi.InternalName;
 
         try
@@ -144,11 +144,26 @@ internal sealed class PluginManagerController
         }
     }
 
-    /// <summary>无需操作插件运行状态的结果提示（如导入）：写入操作记录并打印到聊天栏。</summary>
-    public void Notify(string message)
+    /// <summary>取出后台操作产生的待提示消息（失败/跳过等），供 UI 以模态弹窗显示（不再向聊天栏输出）。</summary>
+    public bool TryDequeueNotice(out string message)
     {
-        AppendLog(message);
-        _chat.Print("【插件管理器】" + message, "插件管理器", null);
+        lock (_noticeLock)
+        {
+            if (_pendingNotices.Count > 0)
+            {
+                message = _pendingNotices.Dequeue();
+                return true;
+            }
+        }
+
+        message = string.Empty;
+        return false;
+    }
+
+    private void EnqueueNotice(string message)
+    {
+        lock (_noticeLock)
+            _pendingNotices.Enqueue(message);
     }
 
     /// <summary>重新扫描已安装插件。同步调用，耗时极小；失败时保留旧快照并记日志。</summary>
@@ -256,14 +271,9 @@ internal sealed class PluginManagerController
             _statusLine = summary;
             _log.Information("[PluginManager] {Summary}", summary);
 
-            if (announceInChat || failed > 0 || skipped > 0)
-            {
-                var chatLine = $"【插件管理器】{summary}";
-                if (failed > 0)
-                    _chat.PrintError(chatLine, "插件管理器", null);
-                else
-                    _chat.Print(chatLine, "插件管理器", null);
-            }
+            // 失败或跳过属于需要明确告知的结果：进入队列由窗口以模态弹窗显示，不再打印到聊天栏。
+            if (failed > 0 || skipped > 0)
+                EnqueueNotice(summary);
 
             Volatile.Write(ref _busy, 0);
         }
