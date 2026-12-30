@@ -966,8 +966,8 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 首页常驻条目：与快捷方式条目同款圆角底板 + 22px 图标 + 名称（始终开启状态：蓝色底板），
-    /// 但常驻即始终开启，所以没有开关、宽度更窄（不显示文字，也不可切换开关）。
+    /// 首页常驻条目：与快捷方式条目「开启」状态完全一致的配色风格（同款蓝色圆角底板 + 同色描边 + 22px 图标 + 亮白名称文字），
+    /// 名称紧跟图标左对齐；常驻即始终开启，所以没有开关、宽度更窄（不显示开关文字，也不可切换开关）。
     /// 普通模式只展示；管理模式下条目右侧出现红色圆形叉号按钮，点击把该插件移出常驻（不再强制保持开启）。
     /// </summary>
     private void DrawPersistentChip(PluginEntry p, bool busy, bool manageMode)
@@ -1001,14 +1001,12 @@ internal sealed class MainWindow : Window
                 ImGui.GetColorU32(new Vector4(0.85f, 0.90f, 1f, 1f)), initial);
         }
 
-        // 名称：在常驻条目内水平居中（整条居中；过长可能压到左侧图标或右侧外链/删除按钮时，限制在图标与按钮之间的名称区域内）
+        // 名称：与快捷方式条目一致，紧跟图标左对齐（图标右侧 6px 起），文本颜色/字号也与快捷方式「开启」状态完全一致；
+        // 名称可占宽度已由 PersistentNameMaxWidth 限制在图标右侧与外链/删除按钮左侧之间（过长会先缩写再省略）。
         var openOffset = PersistentOpenUiButtonOffset(width, height, manageMode);
         var textAreaLeft = FavoriteChipPadding + FavoriteIconSize + 6f;
         var textAreaRight = openOffset.X - 6f;
-        var nameWidth = ImGui.CalcTextSize(nameText).X;
-        var nameX = MathF.Round((width - nameWidth) * 0.5f);
-        nameX = Math.Clamp(nameX, textAreaLeft, MathF.Max(textAreaLeft, textAreaRight - nameWidth));
-        var namePos = p0 + new Vector2(nameX, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
+        var namePos = p0 + new Vector2(textAreaLeft, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
         drawList.AddText(namePos, ImGui.GetColorU32(new Vector4(0.96f, 0.97f, 1f, 1f)), nameText);
 
         // 外链图形按钮：打开该插件的设置/主页（常驻条目管理模式也保持可点，删除叉号在其右侧）
