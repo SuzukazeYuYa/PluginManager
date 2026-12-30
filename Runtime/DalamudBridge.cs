@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -49,10 +50,13 @@ internal sealed class DalamudBridge
     private readonly PropertyInfo _pIsTesting;
     private readonly PropertyInfo _pApplicableForAutomaticLoads;
     private readonly PropertyInfo _pManifest;
+    private readonly PropertyInfo _pDllFile;
 
     // 图标缓存（Dalamud.Interface.Internal.Windows.PluginImageCache）：装饰性功能，解析失败只降级为不显示图标。
     private object? _imageCache;
-    private MethodInfo? _mTryGetIcon;
+    private MethodInfo? _mTryGetIcon; // 旧重载 TryGetIcon(LocalPlugin, IPluginManifest, out ...)
+    private MethodInfo? _mTryGetIconSource; // 新重载 TryGetIcon(ref PluginImageSource, out ...)
+    private ConstructorInfo? _cPluginImageSource;
     private PropertyInfo? _pDefaultIcon;
     private readonly Dictionary<string, long> _iconRetryAfter = new(StringComparer.Ordinal);
     private readonly object _iconLock = new();
@@ -123,6 +127,7 @@ internal sealed class DalamudBridge
         _pIsTesting = RequireProperty(localPluginType, "IsTesting");
         _pApplicableForAutomaticLoads = RequireProperty(localPluginType, "ApplicableForAutomaticLoads");
         _pManifest = RequireProperty(localPluginType, "Manifest");
+        _pDllFile = RequireProperty(localPluginType, "DllFile");
 
         InitIconSupport(asm, localPluginType);
         InitImportSupport(profileManagerType);
@@ -209,7 +214,7 @@ internal sealed class DalamudBridge
     }
 
     /// <summary>原生插件图标缓存是否可用（默认图标 / 按清单下载或读取本地图标）。</summary>
-    public bool IconAvailable => _imageCache != null && _mTryGetIcon != null;
+    public bool IconAvailable => _imageCache != null && (_mTryGetIcon != null || _mTryGetIconSource != null);
 
     /// <summary>取 Dalamud 原生默认插件图标；图标支持不可用时返回 null。</summary>
     public IDalamudTextureWrap? GetDefaultIcon()
@@ -228,12 +233,15 @@ internal sealed class DalamudBridge
     }
 
     /// <summary>
-    /// 取插件图标，与卫月原生插件列表共用同一份 PluginImageCache 缓存（含按清单 IconUrl 下载、开发插件本地 images 目录）。
-    /// 首次请求会在后台下载，未就绪期间返回 null，由界面回退到默认图标。
+    /// 取插件图标，与卫月原生插件列表共用同一份 PluginImageCache 缓存。
+    /// 优先通过 PluginImageSource 显式传入插件安装目录，让所有带本地 images/icon.png 的插件（不只是开发插件）都能显示本地图标；
+    /// 没有本地图标时按清单 IconUrl 下载。旧重载仅作为兼容回退。
+    /// 首次请求可能在后台下载，未就绪期间返回 null，由界面回退到默认图标。
     /// </summary>
     public IDalamudTextureWrap? TryGetPluginIcon(PluginEntry entry)
     {
-        if (_imageCache == null || _mTryGetIcon == null || entry.SourcePlugin == null || entry.Manifest == null)
+        if (_imageCache == null || (_mTryGetIcon == null && _mTryGetIconSource == null)
+            || entry.SourcePlugin == null || entry.Manifest == null)
             return null;
 
         var now = Environment.TickCount64;
@@ -243,17 +251,59 @@ internal sealed class DalamudBridge
                 return null;
         }
 
-        IDalamudTextureWrap? texture = null;
+        var manifest = entry.Manifest;
+        string? pluginDirectory = null;
         try
         {
-            var args = new object?[] { entry.SourcePlugin, entry.Manifest, null, null };
-            _mTryGetIcon.Invoke(_imageCache, args);
-            texture = args[2] as IDalamudTextureWrap;
+            if (_pDllFile.GetValue(entry.SourcePlugin) is FileInfo dllFile && dllFile.Directory != null)
+                pluginDirectory = dllFile.DirectoryName;
         }
         catch (Exception)
         {
-            // 图标只是展示增强，任何失败都不应影响列表与开关功能，按冷却时间静默重试。
-            texture = null;
+            pluginDirectory = null;
+        }
+
+        IDalamudTextureWrap? texture = null;
+
+        // 新路径：自己构造 PluginImageSource 并传入插件安装目录（本地 images/icon.png 对所有已安装插件生效）。
+        if (_mTryGetIconSource != null && _cPluginImageSource != null)
+        {
+            try
+            {
+                var cacheKey = ((Guid)_pWorkingPluginId.GetValue(entry.SourcePlugin)!).ToString();
+                var source = _cPluginImageSource.Invoke(new object?[]
+                {
+                    cacheKey,
+                    manifest.InternalName,
+                    manifest.IconUrl,
+                    manifest.ImageUrls,
+                    manifest.Dip17Channel,
+                    pluginDirectory,
+                });
+                var sourceArgs = new object?[] { source, null, null };
+                _mTryGetIconSource.Invoke(_imageCache, sourceArgs);
+                texture = sourceArgs[1] as IDalamudTextureWrap;
+            }
+            catch (Exception)
+            {
+                texture = null;
+            }
+        }
+
+        // 兼容回退：旧重载（仅开发插件会读取本地目录）。
+        if (texture == null && _mTryGetIcon != null)
+        {
+            try
+            {
+                var args = new object?[] { entry.SourcePlugin, manifest, null, null };
+                _mTryGetIcon.Invoke(_imageCache, args);
+                texture = args[2] as IDalamudTextureWrap;
+            }
+            catch (Exception)
+            {
+                // 图标只是展示增强，任何失败都不应影响列表与开关功能，按冷却时间静默重试。
+                texture = null;
+            }
         }
 
         lock (_iconLock)
@@ -264,8 +314,8 @@ internal sealed class DalamudBridge
             }
             else
             {
-                // 没有图标来源（非开发插件且清单无 IconUrl）的以后不必再试；其余可能正在下载，1.5 秒后再查。
-                var hasSource = entry.IsDev || !string.IsNullOrEmpty(entry.Manifest.IconUrl);
+                // 既没有本地插件目录也没有清单 IconUrl 的以后不必再试；其余可能正在下载，1.5 秒后再查。
+                var hasSource = entry.IsDev || !string.IsNullOrEmpty(manifest.IconUrl) || !string.IsNullOrEmpty(pluginDirectory);
                 _iconRetryAfter[entry.InternalName] = hasSource ? now + 1500 : long.MaxValue;
             }
         }
@@ -283,8 +333,12 @@ internal sealed class DalamudBridge
 
             var service = GetRequiredService(asm, cacheType);
 
-            // 重载：bool TryGetIcon(LocalPlugin? plugin, IPluginManifest manifest, out IDalamudTextureWrap? iconTexture, out DateTime? loadedSince)
-            MethodInfo? tryGetIcon = null;
+            // 旧重载：bool TryGetIcon(LocalPlugin plugin, IPluginManifest manifest, out IDalamudTextureWrap? iconTexture, out DateTime? loadedSince)
+            // 新重载：bool TryGetIcon(ref PluginImageSource source, out IDalamudTextureWrap? iconTexture, out DateTime? loadedSince)
+            MethodInfo? legacyTryGetIcon = null;
+            MethodInfo? sourceTryGetIcon = null;
+            var imageSourceType = asm.GetType("Dalamud.Interface.Internal.Windows.PluginImageSource", throwOnError: false);
+
             foreach (var method in cacheType.GetMethods(InstanceFlags))
             {
                 if (method.Name != "TryGetIcon")
@@ -293,20 +347,46 @@ internal sealed class DalamudBridge
                 var parameters = method.GetParameters();
                 if (parameters.Length == 4 && parameters[0].ParameterType == localPluginType)
                 {
-                    tryGetIcon = method;
-                    break;
+                    legacyTryGetIcon ??= method;
+                }
+                else if (parameters.Length == 3 && imageSourceType != null
+                         && parameters[0].ParameterType.IsByRef
+                         && parameters[0].ParameterType.GetElementType() == imageSourceType)
+                {
+                    sourceTryGetIcon ??= method;
                 }
             }
 
-            if (tryGetIcon == null)
+            if (legacyTryGetIcon == null && sourceTryGetIcon == null)
                 return;
+
+            ConstructorInfo? imageSourceCtor = null;
+            if (imageSourceType != null)
+            {
+                foreach (var ctor in imageSourceType.GetConstructors(InstanceFlags))
+                {
+                    var ctorParams = ctor.GetParameters();
+                    if (ctorParams.Length == 6
+                        && ctorParams[0].ParameterType == typeof(string)
+                        && ctorParams[1].ParameterType == typeof(string)
+                        && ctorParams[2].ParameterType == typeof(string)
+                        && ctorParams[4].ParameterType == typeof(string)
+                        && ctorParams[5].ParameterType == typeof(string))
+                    {
+                        imageSourceCtor = ctor;
+                        break;
+                    }
+                }
+            }
 
             var defaultIcon = cacheType.GetProperty("DefaultIcon", InstanceFlags);
             if (defaultIcon == null)
                 return;
 
             _imageCache = service;
-            _mTryGetIcon = tryGetIcon;
+            _mTryGetIcon = legacyTryGetIcon;
+            _mTryGetIconSource = imageSourceCtor != null ? sourceTryGetIcon : null;
+            _cPluginImageSource = imageSourceCtor;
             _pDefaultIcon = defaultIcon;
         }
         catch (Exception)
