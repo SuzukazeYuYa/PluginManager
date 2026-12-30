@@ -631,6 +631,15 @@ internal sealed class MainWindow : Window
                 var openedChipWidth = PersistentChipWidth();
                 var openedContentLeftX = ImGui.GetCursorScreenPos().X;
                 var openedContentWidth = GridContentWidth();
+
+                // 列表上方居中文本「当前模式插件：」
+                const string scenarioOpenedLabel = "当前模式插件：";
+                var labelWidth = ImGui.CalcTextSize(scenarioOpenedLabel).X;
+                var labelCursorY = ImGui.GetCursorScreenPos().Y;
+                ImGui.SetCursorScreenPos(new Vector2(openedContentLeftX + (openedContentWidth - labelWidth) * 0.5f, labelCursorY));
+                ImGui.TextDisabled(scenarioOpenedLabel);
+                ImGui.Spacing();
+
                 var openedRowY = ImGui.GetCursorScreenPos().Y;
                 for (var rowStart = 0; rowStart < scenarioOpenedEntries.Count; rowStart += scenarioOpenedColumns)
                 {
