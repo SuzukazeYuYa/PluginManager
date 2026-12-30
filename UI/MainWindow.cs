@@ -338,25 +338,36 @@ internal sealed class MainWindow : Window
         {
             var lineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
             var hasPrev = false;
+            // 情景按钮统一宽度：按 6 个汉字宽排版；名称超 6 个字符只显示前 4 个 + "..."（悬停看全名）。
+            // 当前激活项不再写“当前”文字，改用绿色高亮底板 + 亮白文字作图形化区分。
+            var scenarioButtonWidth = ScenarioButtonWidth();
 
             ImGui.BeginDisabled(busy);
             foreach (var g in exclusiveGroups)
             {
                 var isActive = active != null && active.Id == g.Id;
-                var text = isActive ? $"当前 · {g.Name}" : g.Name;
-                var buttonWidth = QuickButtonWidth(text);
+                var text = ScenarioNameDisplay.Format(g.Name);
 
-                if (hasPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + buttonWidth <= lineRight)
+                if (hasPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + scenarioButtonWidth <= lineRight)
                     ImGui.SameLine(0f, QuickButtonSpacing);
 
                 if (isActive)
+                {
                     PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
+                    ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f));
+                }
 
-                if (ImGui.Button($"{text}##pmQuickSwitch_{g.Id}", new Vector2(buttonWidth, 0f)) && !isActive)
+                if (ImGui.Button($"{text}##pmQuickSwitch_{g.Id}", new Vector2(scenarioButtonWidth, 0f)) && !isActive)
                     ExecuteGroupOp($"切换到情景模式「{g.Name}」", () => GroupPlanner.SwitchExclusive(_config, g.Id));
 
                 if (isActive)
+                {
+                    ImGui.PopStyleColor();
                     PopButtonColors();
+                }
+
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.SetTooltip(isActive ? $"当前情景：{g.Name}" : g.Name);
 
                 hasPrev = true;
             }
@@ -1861,6 +1872,10 @@ internal sealed class MainWindow : Window
     }
 
     private static float QuickButtonWidth(string text) => ImGui.CalcTextSize(text).X + 28f;
+
+    /// <summary>首页情景模式按钮的统一宽度：按 6 个汉字宽计算（与实际字体缩放同步）。</summary>
+    private static float ScenarioButtonWidth() =>
+        ImGui.CalcTextSize(new string('汉', ScenarioNameDisplay.MaxCharacters)).X + 28f;
 
     /// <summary>取多行文本的第一行非空内容（清单里的 Punchline 可能带换行与缩进）。</summary>
     private static string FirstLine(string? text)

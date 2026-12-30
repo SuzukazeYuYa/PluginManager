@@ -34,6 +34,7 @@ internal static class Program
         TestFavorites();
         TestFavoriteMove();
         TestFavoriteNameDisplay();
+        TestScenarioNameDisplay();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_passed}，失败 {_failed}");
@@ -469,6 +470,19 @@ internal static class Program
         Check("名称显示：单个全小写单词退回首字母大写（vnavmesh → V）", FavoriteNameDisplay.AbbreviateEnglish("vnavmesh") == "V");
         Check("名称显示：只有首字母大写且无 camel（Penumbra → P）", FavoriteNameDisplay.AbbreviateEnglish("Penumbra") == "P");
         Check("名称显示：无字母数字时原样返回", FavoriteNameDisplay.AbbreviateEnglish("!!!") == "!!!");
+    }
+
+    private static void TestScenarioNameDisplay()
+    {
+        Check("情景按钮名称：上限 6 个字符、超限保留 4 个",
+            ScenarioNameDisplay.MaxCharacters == 6 && ScenarioNameDisplay.KeepCharacters == 4);
+        Check("情景按钮名称：6 个汉字完整显示", ScenarioNameDisplay.Format("生产采集新月") == "生产采集新月");
+        Check("情景按钮名称：4 个汉字完整显示", ScenarioNameDisplay.Format("宇宙探索") == "宇宙探索");
+        Check("情景按钮名称：7 个汉字显示前 4 个 + ...", ScenarioNameDisplay.Format("一二三四五六七") == "一二三四...");
+        Check("情景按钮名称：12 个汉字同样只留前 4 个 + ...", ScenarioNameDisplay.Format("一二三四五六七八九十十一") == "一二三四...");
+        Check("情景按钮名称：6 个英文字符不截断（AutoXX → AutoXX）", ScenarioNameDisplay.Format("AutoXX") == "AutoXX");
+        Check("情景按钮名称：7 个英文字符截断（ABCDEFG → ABCD...）", ScenarioNameDisplay.Format("ABCDEFG") == "ABCD...");
+        Check("情景按钮名称：空名返回空串", ScenarioNameDisplay.Format("") == "" && ScenarioNameDisplay.Format(null) == "");
     }
 
     private static bool CatchManualOff(Configuration cfg, string internalName)
