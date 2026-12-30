@@ -1088,7 +1088,7 @@ internal sealed class MainWindow : Window
         {
             drawList.AddRectFilled(iconMin, iconMin + new Vector2(FavoriteIconSize, FavoriteIconSize),
                 ImGui.GetColorU32(new Vector4(0.20f, 0.24f, 0.32f, isOn ? 1f : 0.7f)), 4f);
-            var initial = string.IsNullOrWhiteSpace(p.Name) ? "?" : p.Name.Substring(0, 1).ToUpperInvariant();
+            const string initial = "?";
             var initialSize = ImGui.CalcTextSize(initial);
             drawList.AddText(iconMin + new Vector2(MathF.Round((FavoriteIconSize - initialSize.X) * 0.5f), MathF.Round((FavoriteIconSize - initialSize.Y) * 0.5f)),
                 ImGui.GetColorU32(new Vector4(0.85f, 0.90f, 1f, isOn ? 1f : 0.7f)), initial);
@@ -1194,7 +1194,7 @@ internal sealed class MainWindow : Window
         {
             drawList.AddRectFilled(iconMin, iconMin + new Vector2(FavoriteIconSize, FavoriteIconSize),
                 ImGui.GetColorU32(new Vector4(0.20f, 0.24f, 0.32f, 1f)), 4f);
-            var initial = string.IsNullOrWhiteSpace(p.Name) ? "?" : p.Name.Substring(0, 1).ToUpperInvariant();
+            const string initial = "?";
             var initialSize = ImGui.CalcTextSize(initial);
             drawList.AddText(iconMin + new Vector2(MathF.Round((FavoriteIconSize - initialSize.X) * 0.5f), MathF.Round((FavoriteIconSize - initialSize.Y) * 0.5f)),
                 ImGui.GetColorU32(new Vector4(0.85f, 0.90f, 1f, 1f)), initial);
@@ -1625,7 +1625,7 @@ internal sealed class MainWindow : Window
         {
             // 图标缓存不可用（或插件没有图标来源）时的占位：圆角底色块 + 名称首字。
             drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(0.20f, 0.24f, 0.32f, 1f)), 9f);
-            var initial = string.IsNullOrWhiteSpace(p.Name) ? "?" : p.Name.Substring(0, 1).ToUpperInvariant();
+            const string initial = "?";
             var textSize = ImGui.CalcTextSize(initial);
             var textPos = min + new Vector2((size - textSize.X) * 0.5f, (size - textSize.Y) * 0.5f);
             drawList.AddText(textPos, ImGui.GetColorU32(new Vector4(0.80f, 0.86f, 0.96f, 1f)), initial);
@@ -2245,7 +2245,7 @@ internal sealed class MainWindow : Window
         {
             drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(0.20f, 0.24f, 0.32f, entry == null ? 0.55f : 0.95f)), 4f);
             var source = entry?.Name ?? fallbackName;
-            var initial = string.IsNullOrWhiteSpace(source) ? "?" : source.Substring(0, 1).ToUpperInvariant();
+            const string initial = "?";
             var textSize = ImGui.CalcTextSize(initial);
             drawList.AddText(min + new Vector2(MathF.Round((size - textSize.X) * 0.5f), MathF.Round((size - textSize.Y) * 0.5f)),
                 ImGui.GetColorU32(new Vector4(0.85f, 0.90f, 1f, entry == null ? 0.6f : 0.95f)), initial);

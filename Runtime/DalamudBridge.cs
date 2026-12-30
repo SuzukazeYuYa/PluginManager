@@ -265,33 +265,8 @@ internal sealed class DalamudBridge
 
         IDalamudTextureWrap? texture = null;
 
-        // 新路径：自己构造 PluginImageSource 并传入插件安装目录（本地 images/icon.png 对所有已安装插件生效）。
-        if (_mTryGetIconSource != null && _cPluginImageSource != null)
-        {
-            try
-            {
-                var cacheKey = ((Guid)_pWorkingPluginId.GetValue(entry.SourcePlugin)!).ToString();
-                var source = _cPluginImageSource.Invoke(new object?[]
-                {
-                    cacheKey,
-                    manifest.InternalName,
-                    manifest.IconUrl,
-                    manifest.ImageUrls,
-                    manifest.Dip17Channel,
-                    pluginDirectory,
-                });
-                var sourceArgs = new object?[] { source, null, null };
-                _mTryGetIconSource.Invoke(_imageCache, sourceArgs);
-                texture = sourceArgs[1] as IDalamudTextureWrap;
-            }
-            catch (Exception)
-            {
-                texture = null;
-            }
-        }
-
-        // 兼容回退：旧重载（仅开发插件会读取本地目录）。
-        if (texture == null && _mTryGetIcon != null)
+        // 1) 原始流程：走 Dalamud 旧重载 TryGetIcon(LocalPlugin, IPluginManifest, ...)（清单 IconUrl / DIP17 / 原生缓存）。
+        if (_mTryGetIcon != null)
         {
             try
             {
@@ -306,6 +281,45 @@ internal sealed class DalamudBridge
             }
         }
 
+        // 2) 原始流程没取到（清单没有远程图标或下载丢失）时，本地安装目录 images/icon.png 兜底。
+        //    兜底使用独立的 CacheKey 且不传远程字段，避免与原始流程的缓存/重试状态互相干扰。
+        if (texture == null && _mTryGetIconSource != null && _cPluginImageSource != null && !string.IsNullOrEmpty(pluginDirectory))
+        {
+            try
+            {
+                var cacheKey = ((Guid)_pWorkingPluginId.GetValue(entry.SourcePlugin)!).ToString() + ":local";
+                var source = _cPluginImageSource.Invoke(new object?[]
+                {
+                    cacheKey,
+                    manifest.InternalName,
+                    null,
+                    null,
+                    null,
+                    pluginDirectory,
+                });
+                var sourceArgs = new object?[] { source, null, null };
+                _mTryGetIconSource.Invoke(_imageCache, sourceArgs);
+                texture = sourceArgs[1] as IDalamudTextureWrap;
+            }
+            catch (Exception)
+            {
+                texture = null;
+            }
+        }
+
+        var hasLocalIcon = false;
+        if (!string.IsNullOrEmpty(pluginDirectory))
+        {
+            try
+            {
+                hasLocalIcon = File.Exists(Path.Combine(pluginDirectory, "images", "icon.png"));
+            }
+            catch (Exception)
+            {
+                hasLocalIcon = false;
+            }
+        }
+
         lock (_iconLock)
         {
             if (texture != null)
@@ -314,8 +328,11 @@ internal sealed class DalamudBridge
             }
             else
             {
-                // 既没有本地插件目录也没有清单 IconUrl 的以后不必再试；其余可能正在下载，1.5 秒后再查。
-                var hasSource = entry.IsDev || !string.IsNullOrEmpty(manifest.IconUrl) || !string.IsNullOrEmpty(pluginDirectory);
+                // 既没有远程图标来源也没有本地 images/icon.png 的以后不必再试（界面显示问号占位）；其余可能正在下载，1.5 秒后再查。
+                var hasSource = entry.IsDev
+                                || !string.IsNullOrEmpty(manifest.IconUrl)
+                                || !string.IsNullOrEmpty(manifest.Dip17Channel)
+                                || hasLocalIcon;
                 _iconRetryAfter[entry.InternalName] = hasSource ? now + 1500 : long.MaxValue;
             }
         }
