@@ -620,7 +620,8 @@ internal sealed class MainWindow : Window
 
             // 当前激活情景模式「通过情景模式打开」的插件列表：放在模式切换按钮与「关闭当前情景模式」按钮之间，
             // 上方加一条分割线；条目完全复用「常驻开启」子项样式（蓝色圆角底板 + 22px 图标 + 左对齐名称 + 外链按钮）。
-            // 每行固定 4 个并整行水平居中（不足 4 个的末行同样居中）；已被常驻开启持有、未安装或管理器自身不列入。
+            // 每行固定 4 个：整体（按完整 4 列计算的网格块）水平居中，块内各行统一从块左边界左对齐（末行不足 4 个也靠左）；
+            // 已被常驻开启持有、未安装或管理器自身不列入。
             const int scenarioOpenedColumns = 4;
             var scenarioOpenedEntries = CollectScenarioOpenedEntries(active);
             if (scenarioOpenedEntries.Count > 0)
@@ -640,17 +641,18 @@ internal sealed class MainWindow : Window
                 ImGui.TextDisabled(scenarioOpenedLabel);
                 ImGui.Spacing();
 
+                // 整体居中的网格块：宽度始终按完整的 4 列计算（与条目数量无关），块内各行统一从块左边界左对齐。
+                var openedBlockWidth = scenarioOpenedColumns * openedChipWidth + (scenarioOpenedColumns - 1) * QuickButtonSpacing;
+                var openedBlockStartX = openedContentLeftX + (openedContentWidth - openedBlockWidth) * 0.5f;
                 var openedRowY = ImGui.GetCursorScreenPos().Y;
                 for (var rowStart = 0; rowStart < scenarioOpenedEntries.Count; rowStart += scenarioOpenedColumns)
                 {
                     if (rowStart > 0)
                         openedRowY = ImGui.GetCursorScreenPos().Y;
                     var rowCount = Math.Min(scenarioOpenedColumns, scenarioOpenedEntries.Count - rowStart);
-                    var rowWidth = rowCount * openedChipWidth + (rowCount - 1) * QuickButtonSpacing;
-                    var rowStartX = openedContentLeftX + (openedContentWidth - rowWidth) * 0.5f;
                     for (var col = 0; col < rowCount; col++)
                     {
-                        ImGui.SetCursorScreenPos(new Vector2(rowStartX + col * (openedChipWidth + QuickButtonSpacing), openedRowY));
+                        ImGui.SetCursorScreenPos(new Vector2(openedBlockStartX + col * (openedChipWidth + QuickButtonSpacing), openedRowY));
                         DrawPersistentChip(scenarioOpenedEntries[rowStart + col], busy, false);
                     }
                 }
