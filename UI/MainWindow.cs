@@ -10,7 +10,7 @@ using PluginManager.Runtime;
 
 namespace PluginManager.UI;
 
-/// <summary>卫月插件管理器主窗口：快捷操作 / 插件列表 / 情景模式（互斥集合）；常驻与收藏夹是快捷操作页上的全局唯一列表。</summary>
+/// <summary>插件管理器主窗口：快捷操作 / 插件列表 / 情景模式（互斥集合）；常驻与收藏夹是快捷操作页上的全局唯一列表。</summary>
 internal sealed class MainWindow : Window
 {
     private const float GroupRowHeight = 34f;
@@ -54,6 +54,7 @@ internal sealed class MainWindow : Window
 
     private readonly Configuration _config;
     private readonly PluginManagerController _controller;
+    private readonly Action _openPluginInstaller;
 
     // ---- 插件列表页 ----
     private string _search = string.Empty;
@@ -93,8 +94,13 @@ internal sealed class MainWindow : Window
 
     // ---- 页签切换与高度：宽度锁死；快捷操作（主页）高度按内容动态，切到其他页签时高度设为 1000px（主页高度 ≥1000px 时不变） ----
     private const float OtherTabHeightPx = 1000f;
+    private const float FooterButtonHeight = 24f;
     private int _activeTabIndex = -1;
     private float _homeHeightPx;
+
+    /// <summary>底部行预留高度：取统计文字行高与「插件安装器」按钮高度中的较大者，再留出项间距与 2px 余量。</summary>
+    private static float FooterReserveHeight() =>
+        MathF.Max(ImGui.GetTextLineHeight(), FooterButtonHeight) + ImGui.GetStyle().ItemSpacing.Y + 2f;
 
     private static float WindowScale => MathF.Max(0.01f, ImGuiHelpers.GlobalScale);
 
@@ -104,11 +110,12 @@ internal sealed class MainWindow : Window
     private List<bool> _importChecked = new();
     private string? _importError;
 
-    public MainWindow(Configuration config, PluginManagerController controller)
-        : base("卫月插件管理器###MuAiPluginManagerMain")
+    public MainWindow(Configuration config, PluginManagerController controller, Action openPluginInstaller)
+        : base("插件管理器###MuAiPluginManagerMain")
     {
         _config = config;
         _controller = controller;
+        _openPluginInstaller = openPluginInstaller;
 
         // 默认/最小尺寸在首次绘制时按实际字体与快捷操作内容动态计算（见 ApplyInitialWindowMetrics / EnsureFavoritesFit / UpdateQuickTabMinHeight）。
         Size = new Vector2(920, 456);
@@ -279,9 +286,9 @@ internal sealed class MainWindow : Window
         // 记录当前主窗口实际高度（像素），供快捷操作页动态计算最小高度时与子窗口高度作差。
         _mainWindowHeightPx = ImGui.GetWindowHeight();
 
-        // 统计行（已安装 / 已开启 / 运行中）固定在窗口最下面左下角：先为底部这一行预留高度，
-        // 页签内容在子窗口内占满其余高度，表格/列表按子窗口可用高度自适应。
-        var footerReserve = ImGui.GetTextLineHeight() + ImGui.GetStyle().ItemSpacing.Y + 2f;
+        // 统计行（已安装 / 已开启 / 运行中）固定在窗口最下面左下角，首页同一行右下角放「插件安装器」按钮：
+        // 先为底部这一行预留高度（要容纳按钮高度），页签内容在子窗口内占满其余高度，表格/列表按子窗口可用高度自适应。
+        var footerReserve = FooterReserveHeight();
         var tabAreaHeight = Math.Max(160f, ImGui.GetContentRegionAvail().Y - footerReserve);
 
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
@@ -314,27 +321,65 @@ internal sealed class MainWindow : Window
 
     private void DrawFooter()
     {
-        // 窗口最下面左下角：只显示一行统计「已安装 · 已开启 · 运行中」（不含管理器自身）。
-        // 忙碌时同一行最右侧显示黄色「处理中…」；统计文字按剩余宽度截断（悬停看全文）。
+        // 窗口最下面左下角：一行统计「已安装 · 已开启 · 运行中」（不含管理器自身）。
+        // 首页（快捷操作页签）同一行右下角对齐放「插件安装器」按钮：点击后关闭本窗口并打开卫月原生插件安装器。
+        // 忙碌时在统计与右侧按钮之间显示黄色「处理中…」；统计文字按剩余宽度截断（悬停看全文）。
         var plugins = _controller.Plugins.Where(p => !p.IsSelf).ToList();
         var installed = plugins.Count;
         var want = plugins.Count(p => p.WantEnabled);
         var loaded = plugins.Count(p => p.IsLoaded);
 
-        var busy = _controller.IsBusy;
-        var busyText = "处理中…";
+        var rowTop = ImGui.GetCursorScreenPos();
+        var rowLeft = rowTop.X;
+        var rowWidth = ImGui.GetContentRegionAvail().X;
+        var rowHeight = MathF.Max(ImGui.GetTextLineHeight(), FooterButtonHeight);
+        var textLineHeight = ImGui.GetTextLineHeight();
+        var textY = rowTop.Y + MathF.Round((rowHeight - textLineHeight) * 0.5f);
 
-        var reserve = busy ? ImGui.CalcTextSize(busyText).X + 10f : 0f;
+        // 首页右下角按钮尺寸：与快捷操作页其他按钮/条目同款带边框圆角长方形，只是高度紧凑为 24px。
+        var showInstallerButton = _activeTabIndex == 0;
+        const string installerText = "插件安装器";
+        var installerWidth = showInstallerButton ? MathF.Ceiling(ImGui.CalcTextSize(installerText).X + 20f) : 0f;
+        var installerAreaWidth = showInstallerButton ? installerWidth + 12f : 0f;
+
+        var busy = _controller.IsBusy;
+        const string busyText = "处理中…";
+        var busyWidth = busy ? ImGui.CalcTextSize(busyText).X + 10f : 0f;
+
         var stats = $"已安装 {installed} · 已开启 {want} · 运行中 {loaded}";
-        var statsMaxWidth = Math.Max(120f, ImGui.GetContentRegionAvail().X - reserve);
+        var statsMaxWidth = Math.Max(80f, rowWidth - installerAreaWidth - busyWidth);
+        ImGui.SetCursorScreenPos(new Vector2(rowLeft, textY));
         ImGui.TextDisabled(FitText(stats, statsMaxWidth));
         if (ImGui.IsItemHovered() && ImGui.CalcTextSize(stats).X > statsMaxWidth)
             ImGui.SetTooltip(stats);
 
         if (busy)
         {
-            SameLineRight(ImGui.CalcTextSize(busyText).X);
+            var busyX = rowLeft + rowWidth - installerAreaWidth - ImGui.CalcTextSize(busyText).X;
+            ImGui.SetCursorScreenPos(new Vector2(busyX, textY));
             ImGui.TextColored(Yellow, busyText);
+        }
+
+        if (showInstallerButton)
+        {
+            var buttonPos = new Vector2(rowLeft + rowWidth - installerWidth, rowTop.Y + MathF.Round((rowHeight - FooterButtonHeight) * 0.5f));
+            ImGui.SetCursorScreenPos(buttonPos);
+            var clicked = DrawQuickCardButton(
+                "##pmOpenPluginInstaller",
+                installerText,
+                installerWidth,
+                new Vector4(0.21f, 0.23f, 0.31f, 0.95f),
+                new Vector4(0.26f, 0.29f, 0.39f, 0.98f),
+                new Vector4(0.17f, 0.19f, 0.26f, 0.98f),
+                true,
+                FooterButtonHeight);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("关闭本窗口并打开卫月原生插件安装器");
+            if (clicked)
+            {
+                IsOpen = false;
+                _openPluginInstaller();
+            }
         }
     }
 
@@ -618,9 +663,8 @@ internal sealed class MainWindow : Window
     /// 情景模式按钮与「关闭当前情景」按钮走这里，与收藏夹、常驻条目的圆角底板保持同一视觉风格；
     /// 命中用 InvisibleButton（不依赖 ImGui 默认方形按钮框），禁用时整体压暗。
     /// </summary>
-    private static bool DrawQuickCardButton(string id, string label, float width, Vector4 fill, Vector4 fillHovered, Vector4 fillActive, bool enabled)
+    private static bool DrawQuickCardButton(string id, string label, float width, Vector4 fill, Vector4 fillHovered, Vector4 fillActive, bool enabled, float height = FavoriteChipHeight)
     {
-        const float height = FavoriteChipHeight;
         const float rounding = 6f;
         var p0 = ImGui.GetCursorScreenPos();
         var size = new Vector2(width, height);

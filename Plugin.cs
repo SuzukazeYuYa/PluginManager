@@ -34,7 +34,7 @@ public sealed class Plugin : IDalamudPlugin
         var controller = new PluginManagerController(pluginInterface, config, log, chat);
         controller.Refresh();
 
-        _window = new MainWindow(config, controller);
+        _window = new MainWindow(config, controller, () => _commands.ProcessCommand("/xlplugins"));
         _windows.AddWindow(_window);
 
         _pluginInterface.UiBuilder.Draw += _windows.Draw;
@@ -43,13 +43,13 @@ public sealed class Plugin : IDalamudPlugin
 
         _commands.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "打开卫月插件管理器窗口（/pmgr）",
+            HelpMessage = "打开插件管理器窗口（/pmgr）",
         });
 
         log.Information("[PluginManager] loaded");
     }
 
-    public string Name => "卫月插件管理器";
+    public string Name => "插件管理器";
 
     public void Dispose()
     {
