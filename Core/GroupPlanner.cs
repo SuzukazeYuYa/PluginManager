@@ -262,6 +262,28 @@ public static class GroupPlanner
     }
 
     /// <summary>
+    /// 在情景模式成员列表中将指定插件上移/下移一位（delta &lt; 0 上移，delta &gt; 0 下移）。
+    /// 只调整成员顺序，不改变任何插件运行状态；插件不在成员中、delta 为 0 或越界时返回 false 且顺序不变。
+    /// </summary>
+    public static bool MoveGroupPlugin(Configuration config, string groupId, string internalName, int delta)
+    {
+        var group = RequireGroup(config, groupId);
+        if (delta == 0)
+            return false;
+
+        var from = group.Plugins.IndexOf(internalName);
+        if (from < 0)
+            return false;
+
+        var to = from + Math.Sign(delta);
+        if (to < 0 || to >= group.Plugins.Count)
+            return false;
+
+        (group.Plugins[from], group.Plugins[to]) = (group.Plugins[to], group.Plugins[from]);
+        return true;
+    }
+
+    /// <summary>
     /// 删除情景模式。若删除的是当前激活的情景，按“关闭情景模式”的规则处理成员插件（常驻插件不受影响）。
     /// </summary>
     public static List<PluginChange> DeleteGroup(Configuration config, string groupId)

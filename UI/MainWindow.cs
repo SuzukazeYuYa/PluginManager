@@ -2094,7 +2094,7 @@ internal sealed class MainWindow : Window
         ImGui.TextDisabled($"{g.Plugins.Count} 个");
 
         ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-        ImGui.TextWrapped("在「插件列表 → 合集管理」里勾选本情景可加入成员；移出正持有它的情景会立即关闭该插件（常驻开启插件不受影响）。");
+        ImGui.TextWrapped("在「插件列表 → 合集管理」里勾选本情景可加入成员；用行内「上移 / 下移」调整成员顺序；移出正持有它的情景会立即关闭该插件（常驻开启插件不受影响）。");
         ImGui.PopStyleColor();
 
         var membersHeight = Math.Max(100f, ImGui.GetContentRegionAvail().Y - 4f);
@@ -2108,14 +2108,17 @@ internal sealed class MainWindow : Window
             else if (ImGui.BeginTable($"##pmMemberTable_{g.Id}", 2,
                          ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoSavedSettings))
             {
-                // 成员列表只保留「小图标 + 插件名称」与右侧「移出」按钮，不再显示内部名、运行状态等说明文字。
+                // 成员列表：「小图标 + 插件名称」与右侧「上移 / 下移 / 移出」按钮，不显示内部名、运行状态等说明文字。
                 ImGui.TableSetupColumn("插件", ImGuiTableColumnFlags.WidthStretch, 1.0f);
-                ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 68f);
+                ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 152f);
                 ImGui.TableHeadersRow();
 
-                foreach (var internalName in g.Plugins.ToList())
+                var memberNames = g.Plugins.ToList();
+                for (var index = 0; index < memberNames.Count; index++)
                 {
+                    var internalName = memberNames[index];
                     var entry = FindEntry(internalName);
+                    var displayName = entry?.Name ?? internalName;
                     ImGui.TableNextRow();
 
                     ImGui.TableSetColumnIndex(0);
@@ -2130,12 +2133,27 @@ internal sealed class MainWindow : Window
                     ImGui.EndGroup();
 
                     ImGui.TableSetColumnIndex(1);
+                    ImGui.BeginDisabled(busy || index == 0);
+                    if (ImGui.Button($"上移##pmMoveUp_{g.Id}_{internalName}", new Vector2(42f, 0f)))
+                        ExecuteGroupOp($"上移情景模式「{g.Name}」成员「{displayName}」", () =>
+                        {
+                            GroupPlanner.MoveGroupPlugin(_config, g.Id, internalName, -1);
+                            return new List<PluginChange>();
+                        });
+                    ImGui.EndDisabled();
+                    ImGui.SameLine(0f, 4f);
+                    ImGui.BeginDisabled(busy || index == memberNames.Count - 1);
+                    if (ImGui.Button($"下移##pmMoveDown_{g.Id}_{internalName}", new Vector2(42f, 0f)))
+                        ExecuteGroupOp($"下移情景模式「{g.Name}」成员「{displayName}」", () =>
+                        {
+                            GroupPlanner.MoveGroupPlugin(_config, g.Id, internalName, 1);
+                            return new List<PluginChange>();
+                        });
+                    ImGui.EndDisabled();
+                    ImGui.SameLine(0f, 4f);
                     ImGui.BeginDisabled(busy);
                     if (ImGui.Button($"移出##pmRemove_{g.Id}_{internalName}", new Vector2(56f, 0f)))
-                    {
-                        var displayName = entry?.Name ?? internalName;
                         ExecuteGroupOp($"从情景模式「{g.Name}」移出「{displayName}」", () => GroupPlanner.RemoveFromGroup(_config, g.Id, internalName));
-                    }
                     ImGui.EndDisabled();
                 }
 

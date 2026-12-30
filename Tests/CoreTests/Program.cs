@@ -34,6 +34,7 @@ internal static class Program
         TestFavoriteMove();
         TestFavoriteNameDisplay();
         TestScenarioNameDisplay();
+        TestGroupPluginOrder();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_passed}，失败 {_failed}");
@@ -504,6 +505,23 @@ internal static class Program
         Check("情景按钮名称：6 个英文字符不截断（AutoXX → AutoXX）", ScenarioNameDisplay.Format("AutoXX") == "AutoXX");
         Check("情景按钮名称：7 个英文字符截断（ABCDEFG → ABCD...）", ScenarioNameDisplay.Format("ABCDEFG") == "ABCD...");
         Check("情景按钮名称：空名返回空串", ScenarioNameDisplay.Format("") == "" && ScenarioNameDisplay.Format(null) == "");
+    }
+
+    private static void TestGroupPluginOrder()
+    {
+        var cfg = new Configuration();
+        var g = Exclusive(cfg, "顺序测试", "A", "B", "C");
+        Check("成员排序：上移中间成员（A,B,C → B,A,C）",
+            GroupPlanner.MoveGroupPlugin(cfg, g.Id, "B", -1) && string.Join(",", g.Plugins) == "B,A,C");
+        Check("成员排序：下移中间成员（B,A,C → B,C,A）",
+            GroupPlanner.MoveGroupPlugin(cfg, g.Id, "A", 1) && string.Join(",", g.Plugins) == "B,C,A");
+        Check("成员排序：首位上移越界不改顺序",
+            !GroupPlanner.MoveGroupPlugin(cfg, g.Id, "B", -1) && string.Join(",", g.Plugins) == "B,C,A");
+        Check("成员排序：末位下移越界不改顺序",
+            !GroupPlanner.MoveGroupPlugin(cfg, g.Id, "A", 1) && string.Join(",", g.Plugins) == "B,C,A");
+        Check("成员排序：不存在成员或 delta=0 不改顺序",
+            !GroupPlanner.MoveGroupPlugin(cfg, g.Id, "Z", 1) && !GroupPlanner.MoveGroupPlugin(cfg, g.Id, "B", 0)
+            && string.Join(",", g.Plugins) == "B,C,A");
     }
 
     private static bool CatchManualOff(Configuration cfg, string internalName)
