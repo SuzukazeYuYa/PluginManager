@@ -575,7 +575,7 @@ internal sealed class MainWindow : Window
         ImGui.TextDisabled(currentShow);
         if (currentShow != currentFull && ImGui.IsItemHovered())
             ImGui.SetTooltip(currentFull);
-        ImGui.Separator();
+        ImGui.Spacing();
 
         if (exclusiveGroups.Count == 0)
         {
@@ -619,16 +619,14 @@ internal sealed class MainWindow : Window
                     ShowScenarioTooltip(g, isActive);
             }
 
-            // 当前激活情景模式「通过情景模式打开」的插件列表：放在模式切换按钮与「关闭当前情景模式」按钮之间，
-            // 上方加一条分割线；条目完全复用「常驻开启」子项样式（蓝色圆角底板 + 22px 图标 + 左对齐名称 + 外链按钮）。
+            // 当前激活情景模式「通过情景模式打开」的插件列表：放在模式切换按钮与「关闭当前情景模式」按钮之间（同组内不用分割线）；
+            // 条目完全复用「常驻开启」子项样式（蓝色圆角底板 + 22px 图标 + 左对齐名称 + 外链按钮）。
             // 每行固定 4 个：整体（按完整 4 列计算的网格块）水平居中，块内各行统一从块左边界左对齐（末行不足 4 个也靠左）；
             // 已被常驻开启持有、未安装或管理器自身不列入。
             const int scenarioOpenedColumns = 4;
             var scenarioOpenedEntries = CollectScenarioOpenedEntries(active);
             if (scenarioOpenedEntries.Count > 0)
             {
-                ImGui.Spacing();
-                ImGui.Separator();
                 ImGui.Spacing();
                 var openedChipWidth = PersistentChipWidth();
                 var openedContentLeftX = ImGui.GetCursorScreenPos().X;
@@ -696,7 +694,7 @@ internal sealed class MainWindow : Window
             _persistentManageMode = false;
         }
 
-        ImGui.Separator();
+        ImGui.Spacing();
 
         if (persistentEntries.Count == 0)
         {
@@ -712,7 +710,7 @@ internal sealed class MainWindow : Window
             }
 
             // 常驻条目统一宽度：按「5 个条目 + 4 个间距 = 内容区宽度」反算，5 个恰好铺满一行并与情景/快捷方式左右对齐；
-            // 条目内部文字居中（见 DrawPersistentChip）。
+            // 条目名称紧跟图标左对齐（见 DrawPersistentChip）。
             var chipWidth = PersistentChipWidth();
             var rowLeftX = ImGui.GetCursorScreenPos().X;
             var rowY = ImGui.GetCursorScreenPos().Y;
@@ -744,7 +742,7 @@ internal sealed class MainWindow : Window
                 _dragFavoriteIndex = -1;
             }
 
-            ImGui.Separator();
+            ImGui.Spacing();
 
             if (_favoriteManageMode)
             {
