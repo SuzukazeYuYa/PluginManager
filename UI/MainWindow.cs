@@ -389,7 +389,11 @@ internal sealed class MainWindow : Window
         // 窗口最下面左下角：一行统计「已安装 · 已开启 · 运行中」（不含管理器自身）。
         // 首页（快捷操作页签）同一行右下角对齐放「插件安装器」按钮：点击后关闭本窗口并打开卫月原生插件安装器。
         // 忙碌时在统计与右侧按钮之间显示黄色「处理中…」；统计文字按剩余宽度截断（悬停看全文）。
-        var plugins = _controller.Plugins.Where(p => !p.IsSelf).ToList();
+        // 统计不含管理器自身：同时按 IsSelf 与内部名排除，避免任何情况下把插件管理器自己算进去。
+        var selfInternalName = _controller.SelfInternalName;
+        var plugins = _controller.Plugins
+            .Where(p => !p.IsSelf && !string.Equals(p.InternalName, selfInternalName, StringComparison.Ordinal))
+            .ToList();
         var installed = plugins.Count;
         var want = plugins.Count(p => p.WantEnabled);
         var loaded = plugins.Count(p => p.IsLoaded);
@@ -415,8 +419,8 @@ internal sealed class MainWindow : Window
         var contentTopY = footerLineY + MathF.Round((footerBandHeight - rowHeight) * 0.5f);
         var textY = contentTopY + MathF.Round((rowHeight - textLineHeight) * 0.5f);
 
-        // 首页右下角按钮尺寸：与快捷操作页其他按钮/条目同款带边框圆角长方形，只是高度紧凑为 24px。
-        var showInstallerButton = _activeTabIndex == 0;
+        // 右下角按钮尺寸：与快捷操作页其他按钮/条目同款带边框圆角长方形，只是高度紧凑为 24px；三个页签都显示。
+        const bool showInstallerButton = true;
         const string installerText = "插件安装器";
         var installerWidth = showInstallerButton ? MathF.Ceiling(ImGui.CalcTextSize(installerText).X + 20f) : 0f;
         var installerAreaWidth = showInstallerButton ? installerWidth + 12f : 0f;
@@ -425,10 +429,38 @@ internal sealed class MainWindow : Window
         const string busyText = "处理中…";
         var busyWidth = busy ? ImGui.CalcTextSize(busyText).X + 10f : 0f;
 
-        var stats = $"已安装 {installed} · 已开启 {want} · 运行中 {loaded}";
+        // 三组统计分颜色显示：已安装（灰）、已开启（蓝）、运行中（青绿），分隔点保持暗色。
+        var statsGroups = new (string Text, Vector4 Color)[]
+        {
+            ($"已安装 {installed}", Gray),
+            ($"已开启 {want}", Accent),
+            ($"运行中 {loaded}", Green),
+        };
         var statsMaxWidth = Math.Max(80f, rowWidth - installerAreaWidth - busyWidth);
-        ImGui.SetCursorScreenPos(new Vector2(rowLeft, textY));
-        ImGui.TextDisabled(FitText(stats, statsMaxWidth));
+        var statsEndX = rowLeft + statsMaxWidth;
+        var footerDrawList = ImGui.GetWindowDrawList();
+        var statsX = rowLeft;
+        for (var index = 0; index < statsGroups.Length; index++)
+        {
+            if (index > 0)
+            {
+                const string separator = " · ";
+                var separatorWidth = ImGui.CalcTextSize(separator).X;
+                if (statsX + separatorWidth > statsEndX)
+                    break;
+                footerDrawList.AddText(new Vector2(statsX, textY), ImGui.GetColorU32(Dim), separator);
+                statsX += separatorWidth;
+            }
+
+            var groupText = FitText(statsGroups[index].Text, MathF.Max(0f, statsEndX - statsX));
+            if (groupText.Length == 0)
+                break;
+
+            footerDrawList.AddText(new Vector2(statsX, textY), ImGui.GetColorU32(statsGroups[index].Color), groupText);
+            statsX += ImGui.CalcTextSize(groupText).X;
+            if (statsX >= statsEndX - 1f)
+                break;
+        }
 
         if (busy)
         {
@@ -621,18 +653,27 @@ internal sealed class MainWindow : Window
         var exclusiveGroups = _config.Groups.Where(g => g.Type == GroupType.Exclusive).ToList();
         var active = GroupPlanner.GetActiveExclusive(_config);
 
-        // ---- 情景模式（纯文字彩色标题，无外框；按钮左对齐自动换行，文字在按钮内居中） ----
+        // ---- 情景模式（纯文字彩色标题，无外框；标题后跟 [当前情景名]/[已关闭] 状态，状态用不同颜色高亮） ----
         var scenarioRowTop = ImGui.GetCursorScreenPos().Y;
         var scenarioTabHeight = DrawSectionTitleTab("情景模式", Accent);
-        var currentFull = active == null ? "当前：无" : $"当前：{active.Name}";
-        SameLineCentered(scenarioRowTop, scenarioTabHeight, 8f, ImGui.GetTextLineHeight());
-        var currentShow = FitText(currentFull, Math.Max(60f, ImGui.GetContentRegionAvail().X - 4f));
-        ImGui.TextDisabled(currentShow);
+        var scenarioStatusText = active == null ? "[已关闭]" : $"[{active.Name}]";
+        var scenarioStatusColor = active == null ? Gray : new Vector4(0.40f, 0.95f, 0.95f, 1f);
+        SameLineCentered(scenarioRowTop, scenarioTabHeight, 10f, ImGui.GetTextLineHeight());
+        ImGui.TextColored(scenarioStatusColor, scenarioStatusText);
+        ImGui.Spacing();
+
+        // 标题下方居中显示「所有情景模式」标签。
+        const string allScenariosLabel = "所有情景模式";
+        var allScenariosLabelWidth = ImGui.CalcTextSize(allScenariosLabel).X;
+        var allScenariosLabelY = ImGui.GetCursorScreenPos().Y;
+        ImGui.SetCursorScreenPos(new Vector2(quickContentLeftX + (GridContentWidth() - allScenariosLabelWidth) * 0.5f, allScenariosLabelY));
+        ImGui.TextDisabled(allScenariosLabel);
+        ImGui.SetCursorScreenPos(new Vector2(quickContentLeftX, ImGui.GetCursorScreenPos().Y));
         ImGui.Spacing();
 
         if (exclusiveGroups.Count > 0)
         {
-            // 情景按钮统一宽度：按「7 个按钮 + 6 个间距 = 内容区宽度」反算，7 个恰好铺满一行并与快捷方式/常驻左右对齐；
+            // 情景按钮统一宽度：按「5 个按钮 + 4 个间距 = 内容区宽度」反算，5 个恰好铺满一行并与常驻开启 4 列、快捷方式 3 列左右对齐；
             // 名称超 6 个字符只显示前 4 个 + "..."（悬停看全名）。全部采用快捷方式同款带边框圆角长方形，
             // 当前激活项绿色底板 + 亮白文字作图形化区分，文字在按钮内居中。
             var scenarioButtonWidth = ScenarioButtonWidth();
@@ -641,6 +682,10 @@ internal sealed class MainWindow : Window
             var normalFill = new Vector4(0.21f, 0.23f, 0.31f, 0.95f);
             var normalHover = new Vector4(0.26f, 0.29f, 0.39f, 0.98f);
             var normalActive = new Vector4(0.17f, 0.19f, 0.26f, 0.98f);
+            // 当前激活情景按钮：更鲜艳的绿色高亮（普通按钮保持原深色底）。
+            var activeFill = new Vector4(0.16f, 0.68f, 0.44f, 1f);
+            var activeHover = new Vector4(0.20f, 0.78f, 0.52f, 1f);
+            var activePress = new Vector4(0.12f, 0.56f, 0.36f, 1f);
 
             for (var index = 0; index < exclusiveGroups.Count; index++)
             {
@@ -651,16 +696,20 @@ internal sealed class MainWindow : Window
                 var col = index % ScenarioColumns;
                 if (index > 0 && col == 0)
                     rowY = ImGui.GetCursorScreenPos().Y;
-                ImGui.SetCursorScreenPos(new Vector2(rowLeftX + col * (scenarioButtonWidth + QuickButtonSpacing), rowY));
+                var buttonPos = new Vector2(rowLeftX + col * (scenarioButtonWidth + QuickButtonSpacing), rowY);
+                ImGui.SetCursorScreenPos(buttonPos);
 
                 var clicked = DrawQuickCardButton(
                     $"##pmQuickSwitch_{g.Id}",
                     text,
                     scenarioButtonWidth,
-                    isActive ? ButtonOn : normalFill,
-                    isActive ? ButtonOnHovered : normalHover,
-                    isActive ? ButtonOnActive : normalActive,
+                    isActive ? activeFill : normalFill,
+                    isActive ? activeHover : normalHover,
+                    isActive ? activePress : normalActive,
                     !busy);
+                // 情景名称被缩写/省略时，悬停按钮显示完整名称。
+                if (text != g.Name && ImGui.IsMouseHoveringRect(buttonPos, buttonPos + new Vector2(scenarioButtonWidth, FavoriteChipHeight)))
+                    ImGui.SetTooltip(g.Name);
                 if (clicked && !isActive)
                     ExecuteGroupOp($"切换到情景模式「{g.Name}」", () => GroupPlanner.SwitchExclusive(_config, g.Id));
 
@@ -681,8 +730,8 @@ internal sealed class MainWindow : Window
                 var openedContentLeftX = ImGui.GetCursorScreenPos().X;
                 var openedContentWidth = GridContentWidth();
 
-                // 列表上方居中文本「当前模式插件」
-                const string scenarioOpenedLabel = "当前模式插件";
+                // 列表上方居中文本「当前情景模式插件」
+                const string scenarioOpenedLabel = "当前情景模式插件";
                 var labelWidth = ImGui.CalcTextSize(scenarioOpenedLabel).X;
                 var labelCursorY = ImGui.GetCursorScreenPos().Y;
                 ImGui.SetCursorScreenPos(new Vector2(openedContentLeftX + (openedContentWidth - labelWidth) * 0.5f, labelCursorY));
@@ -1016,9 +1065,13 @@ internal sealed class MainWindow : Window
             chipHovered = ImGui.IsItemHovered();
         }
 
-        // 圆角底板：开启时偏主题蓝，关闭时近透明浅色；管理模式悬停时描亮边提示可拖动。
-        var bg = isOn ? new Vector4(0.20f, 0.31f, 0.48f, 0.95f) : new Vector4(1f, 1f, 1f, 0.06f);
-        var borderColor = manageMode && chipHovered ? new Vector4(0.55f, 0.75f, 1f, 0.90f) : new Vector4(1f, 1f, 1f, 0.10f);
+        // 圆角底板统一为原来的近透明浅色（不再整块高亮）；开启状态仅用绿色边框区分，未开启保持原来的浅色描边。
+        var bg = new Vector4(1f, 1f, 1f, 0.06f);
+        var borderColor = manageMode && chipHovered
+            ? new Vector4(0.55f, 0.75f, 1f, 0.90f)
+            : isOn
+                ? new Vector4(0.30f, 0.75f, 0.50f, 0.95f)
+                : new Vector4(1f, 1f, 1f, 0.10f);
         drawList.AddRectFilled(p0, p0 + size, ImGui.GetColorU32(bg), 6f);
         drawList.AddRect(p0, p0 + size, ImGui.GetColorU32(borderColor), 6f);
 
@@ -1042,8 +1095,13 @@ internal sealed class MainWindow : Window
         }
 
         // 名称
-        var namePos = p0 + new Vector2(FavoriteChipPadding + FavoriteIconSize + 6f, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
+        var nameLeft = p0.X + FavoriteChipPadding + FavoriteIconSize + 6f;
+        var namePos = new Vector2(nameLeft, p0.Y + MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
         drawList.AddText(namePos, ImGui.GetColorU32(isOn ? new Vector4(0.96f, 0.97f, 1f, 1f) : new Vector4(0.74f, 0.78f, 0.86f, 1f)), nameText);
+        // 名称被英文缩写或省略截断时，悬停名称区域显示完整名称。
+        if (nameText != p.Name
+            && ImGui.IsMouseHoveringRect(new Vector2(nameLeft, p0.Y), new Vector2(nameLeft + FavoriteItemNameMaxWidth(), p0.Y + height)))
+            ImGui.SetTooltip(p.Name);
 
         // 外链图形按钮：打开该插件的设置/主页（管理模式下只绘制压暗图标，不参与点击，避免与整块拖拽冲突）
         DrawOpenPluginUiButton(p, p0 + FavoriteOpenUiButtonOffset(width, height), !manageMode);
@@ -1079,12 +1137,11 @@ internal sealed class MainWindow : Window
 
         // 普通模式：图形化开关是唯一可点击区域（状态完全用颜色与圆钮位置表达）。
         ImGui.SetCursorScreenPos(switchPos);
-        var clicked = DrawToggleSwitch($"##pmFavToggle_{p.InternalName}", isOn, canToggle, out _, FavoriteSwitchWidth, FavoriteSwitchHeight);
-        if (clicked && !canToggle)
-        {
-            ShowNotice(BuildToggleTooltip(p, busy, locked, holders));
-        }
-        else if (clicked)
+        var clicked = DrawToggleSwitch($"##pmFavToggle_{p.InternalName}", isOn, canToggle, out var switchHovered, FavoriteSwitchWidth, FavoriteSwitchHeight);
+        // 不可开关的原因（被常驻开启/当前情景锁定、忙碌等）用悬停提示展示，不弹模态弹窗。
+        if (switchHovered)
+            ImGui.SetTooltip(BuildToggleTooltip(p, busy, locked, holders));
+        if (clicked)
         {
             var target = !isOn;
             try
@@ -1121,8 +1178,8 @@ internal sealed class MainWindow : Window
         var p0 = ImGui.GetCursorScreenPos();
         var drawList = ImGui.GetWindowDrawList();
 
-        // 与快捷方式「开启」状态同款底板：常驻即始终开启。
-        drawList.AddRectFilled(p0, p0 + size, ImGui.GetColorU32(new Vector4(0.20f, 0.31f, 0.48f, 0.95f)), 6f);
+        // 常驻开启与「当前模式插件」固定为开启状态，不需要绿色边框强调：统一使用原来的近透明浅色底板 + 浅色描边。
+        drawList.AddRectFilled(p0, p0 + size, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.06f)), 6f);
         drawList.AddRect(p0, p0 + size, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 6f);
 
         // 图标（与快捷方式条目同款 22px）
@@ -1150,6 +1207,10 @@ internal sealed class MainWindow : Window
         var textAreaRight = openOffset.X - 6f;
         var namePos = p0 + new Vector2(textAreaLeft, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
         drawList.AddText(namePos, ImGui.GetColorU32(new Vector4(0.96f, 0.97f, 1f, 1f)), nameText);
+        // 名称被缩写或省略截断时，悬停名称区域显示完整名称（常驻开启与「当前模式插件」列表共用）。
+        if (nameText != p.Name
+            && ImGui.IsMouseHoveringRect(p0 + new Vector2(textAreaLeft, 0f), p0 + new Vector2(textAreaRight, height)))
+            ImGui.SetTooltip(p.Name);
 
         // 外链图形按钮：打开该插件的设置/主页（常驻条目管理模式也保持可点，删除叉号在其右侧）
         DrawOpenPluginUiButton(p, p0 + openOffset, true);
@@ -1180,6 +1241,10 @@ internal sealed class MainWindow : Window
     /// </summary>
     private void DrawOpenPluginUiButton(PluginEntry p, Vector2 pos, bool interactive)
     {
+        // 未开启的插件：外链按钮不可交互——不响应悬浮/点击、无悬停高亮，只画压暗图标。
+        if (!p.IsChecked)
+            interactive = false;
+
         var size = new Vector2(OpenUiButtonSize, OpenUiButtonSize);
         var hovered = false;
         var clicked = false;
@@ -1457,14 +1522,12 @@ internal sealed class MainWindow : Window
         var yOffset = Math.Max(0f, (PluginIconSize - SwitchHeight) * 0.5f);
         ImGui.SetCursorScreenPos(new Vector2(start.X, start.Y + yOffset));
 
-        var clicked = DrawToggleSwitch($"##pmToggle_{p.InternalName}", isChecked, !disabled, out _);
+        var clicked = DrawToggleSwitch($"##pmToggle_{p.InternalName}", isChecked, !disabled, out var switchHovered);
+        // 禁用的开关（被常驻开启/当前情景锁定、忙碌、管理器自身等）用悬停提示说明原因，不弹模态弹窗。
+        if (switchHovered)
+            ImGui.SetTooltip(BuildToggleTooltip(p, busy, locked, holders));
 
-        if (clicked && disabled)
-        {
-            // 禁用的开关（被常驻开启/当前情景锁定、忙碌、管理器自身等）点击后以弹窗明确说明原因。
-            ShowNotice(BuildToggleTooltip(p, busy, locked, holders));
-        }
-        else if (clicked)
+        if (clicked)
         {
             var target = !isChecked;
             try
@@ -1488,7 +1551,7 @@ internal sealed class MainWindow : Window
         if (p.IsSelf)
             return "不能在此关闭管理器自身";
         if (locked)
-            return "由" + string.Join("、", holders) + "保持开启，无法单独关闭；常驻开启插件需先移除常驻开启，情景插件请关闭情景或移出成员";
+            return "由" + string.Join("、", holders) + "保持开启，无法单独关闭；\n常驻开启插件需先移除常驻开启，情景插件请关闭情景或移出成员";
         if (p.IsBusyState)
             return "插件正在加载或卸载，请稍候";
         if (busy)
@@ -1504,8 +1567,7 @@ internal sealed class MainWindow : Window
 
         ImGui.InvisibleButton(id, size);
         hovered = ImGui.IsItemHovered(enabled ? ImGuiHoveredFlags.None : ImGuiHoveredFlags.AllowWhenDisabled);
-        // 禁用态也返回点击：调用方据此弹出明确的不可操作原因弹窗（代替原来的悬停提示）。
-        var clicked = ImGui.IsItemClicked();
+        var clicked = enabled && ImGui.IsItemClicked();
 
         DrawToggleSwitchVisual(min, value, enabled, hovered, width, height);
         return clicked;
