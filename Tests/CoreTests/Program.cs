@@ -13,9 +13,7 @@ internal static class Program
 
     private static int Main()
     {
-        TestPersistentEnableDisable();
-        TestPersistentSharedMustAllBeOff();
-        TestPersistentDisabledDoesNotProtect();
+        TestPersistentList();
         TestExclusiveSwitchBasic();
         TestExclusiveSwitchOverlapUntouched();
         TestExclusiveSwitchRespectsPersistent();
@@ -23,11 +21,11 @@ internal static class Program
         TestDeactivateExclusive();
         TestActivateFromNone();
         TestAddRemoveMembers();
-        TestAddMemberAlreadyHeldByOtherGroup();
         TestDeleteGroup();
         TestManualToggleRules();
         TestReapply();
         TestGroupNameAndNormalize();
+        TestLegacyPersistentMigration();
         TestSwitchToSameExclusiveIsNoOpForMembers();
         TestImportFromCollections();
         TestImportNameConflicts();
@@ -43,50 +41,63 @@ internal static class Program
 
     // ==================== 用例 ====================
 
-    private static void TestPersistentEnableDisable()
+    private static void TestPersistentList()
     {
         var cfg = new Configuration();
-        var g = Persistent(cfg, "基础", "A", "B");
 
-        var on = GroupPlanner.EnablePersistent(cfg, g.Id);
-        ExpectChanges("常驻开启：全部成员开启", on, "+A", "+B");
-        Check("常驻开启后 Enabled=true", g.Enabled);
+        ExpectChanges("常驻：设为常驻立即开启", GroupPlanner.AddPersistent(cfg, "A"), "+A");
+        Check("常驻：查询归属", GroupPlanner.IsPersistent(cfg, "A") && !GroupPlanner.IsPersistent(cfg, "B"));
+        ExpectChanges("常驻：重复加入不产生变更", GroupPlanner.AddPersistent(cfg, "A"));
+        Check("常驻：列表不重复", cfg.PersistentPlugins.Count == 1);
+        ExpectChanges("常驻：空白名称不加入", GroupPlanner.AddPersistent(cfg, "  "));
+        Check("常驻：视为已分组、被规则要求开启并锁定",
+            GroupPlanner.IsManaged(cfg, "A") && GroupPlanner.IsWantedByGroups(cfg, "A")
+            && GroupPlanner.IsLockedOn(cfg, "A", out var holders) && holders.Contains("常驻"));
+        Check("常驻：禁止手动关闭并给出常驻原因",
+            !GroupPlanner.CanManuallyDisable(cfg, "A", out var reason) && reason.Contains("常驻") && CatchManualOff(cfg, "A"));
 
-        var off = GroupPlanner.DisablePersistent(cfg, g.Id);
-        ExpectChanges("常驻关闭：成员关闭", off, "-A", "-B");
-        Check("常驻关闭后 Enabled=false", !g.Enabled);
+        ExpectChanges("常驻：加入第二个", GroupPlanner.AddPersistent(cfg, "B"), "+B");
 
-        ExpectChanges("重复关闭不产生变更", GroupPlanner.DisablePersistent(cfg, g.Id));
-        GroupPlanner.EnablePersistent(cfg, g.Id);
-        ExpectChanges("重复开启不产生变更", GroupPlanner.EnablePersistent(cfg, g.Id));
-    }
-
-    private static void TestPersistentSharedMustAllBeOff()
-    {
-        var cfg = new Configuration();
-        var g1 = Persistent(cfg, "G1", "A", "B");
-        var g2 = Persistent(cfg, "G2", "B", "C");
-        GroupPlanner.EnablePersistent(cfg, g1.Id);
-        GroupPlanner.EnablePersistent(cfg, g2.Id);
-
-        var off1 = GroupPlanner.DisablePersistent(cfg, g1.Id);
-        ExpectChanges("共享插件 B 仍被 G2 持有：只关 A", off1, "-A");
-
-        var off2 = GroupPlanner.DisablePersistent(cfg, g2.Id);
-        ExpectChanges("关闭 G2：B、C 关闭（现在两个集合都关了）", off2, "-B", "-C");
-    }
-
-    private static void TestPersistentDisabledDoesNotProtect()
-    {
-        var cfg = new Configuration();
-        var g = Persistent(cfg, "未开启常驻", "A");
-        var x = Exclusive(cfg, "打本", "A", "B");
-        var y = Exclusive(cfg, "钓鱼", "B");
-
+        // 当前情景包含 B：移除常驻 B 后仍由情景持有，不关闭；移除未被情景持有的 A 则关闭。
+        var x = Exclusive(cfg, "情景", "B");
         GroupPlanner.SwitchExclusive(cfg, x.Id);
-        var changes = GroupPlanner.SwitchExclusive(cfg, y.Id);
-        // A 只被“未开启”的常驻集合引用，不构成保护，应从打本切走时关闭；B 是交集不动。
-        ExpectChanges("未开启的常驻集合不保护 A", changes, "-A");
+        ExpectChanges("常驻：移出常驻且未被当前情景持有 → 关闭", GroupPlanner.RemovePersistent(cfg, "A"), "-A");
+        Check("常驻：移出后解除锁定、允许手动关闭",
+            !GroupPlanner.IsPersistent(cfg, "A") && !GroupPlanner.IsLockedOn(cfg, "A", out _) && GroupPlanner.CanManuallyDisable(cfg, "A", out _));
+        ExpectChanges("常驻：移出仍被当前情景持有的插件 → 不关闭（由情景继续持有）", GroupPlanner.RemovePersistent(cfg, "B"));
+        Check("常驻：移出后仍属情景、被当前情景锁定",
+            !GroupPlanner.IsPersistent(cfg, "B") && GroupPlanner.IsManaged(cfg, "B")
+            && GroupPlanner.IsLockedOn(cfg, "B", out var hB) && hB.All(h => h.Contains("当前情景模式")));
+        ExpectChanges("常驻：移出不在列表中的插件无变更", GroupPlanner.RemovePersistent(cfg, "Z"));
+
+        // Normalize 清理脏数据
+        var dirty = new Configuration { PersistentPlugins = null! };
+        dirty.Normalize();
+        Check("Normalize：PersistentPlugins 为 null 时补齐空列表", dirty.PersistentPlugins != null && dirty.PersistentPlugins.Count == 0);
+        dirty.PersistentPlugins = new List<string> { "A", "A", " ", "B" };
+        dirty.Normalize();
+        Check("Normalize：PersistentPlugins 去重去空", dirty.PersistentPlugins.SequenceEqual(new[] { "A", "B" }));
+    }
+
+    private static void TestExclusiveSwitchRespectsPersistent()
+    {
+        var cfg = new Configuration();
+        ExpectChanges("常驻：设为常驻 A", GroupPlanner.AddPersistent(cfg, "A"), "+A");
+        ExpectChanges("常驻：设为常驻 P", GroupPlanner.AddPersistent(cfg, "P"), "+P");
+        var x = Exclusive(cfg, "打本", "A", "B");
+        var y = Exclusive(cfg, "钓鱼", "B", "C");
+
+        var toX = GroupPlanner.SwitchExclusive(cfg, x.Id);
+        ExpectChanges("切入打本：常驻 A 不重复开启，开启 B；钓鱼独有的 C 被清扫关闭", toX, "+B", "-C");
+
+        var toY = GroupPlanner.SwitchExclusive(cfg, y.Id);
+        ExpectChanges("打本→钓鱼：常驻 A 不关，B 为交集不动，仅开启 C", toY, "+C");
+
+        var deactivate = GroupPlanner.DeactivateExclusive(cfg);
+        ExpectChanges("关闭钓鱼：B、C 关闭，常驻 A、P 始终不受影响", deactivate, "-B", "-C");
+
+        ExpectChanges("移除常驻 A → 关闭", GroupPlanner.RemovePersistent(cfg, "A"), "-A");
+        ExpectChanges("移除常驻 P → 关闭", GroupPlanner.RemovePersistent(cfg, "P"), "-P");
     }
 
     private static void TestExclusiveSwitchBasic()
@@ -118,28 +129,6 @@ internal static class Program
         ExpectChanges("交集插件 B、S 不动", changes, "-A", "+C");
     }
 
-    private static void TestExclusiveSwitchRespectsPersistent()
-    {
-        var cfg = new Configuration();
-        var p = Persistent(cfg, "基础", "A", "P");
-        var x = Exclusive(cfg, "打本", "A", "B");
-        var y = Exclusive(cfg, "钓鱼", "B", "C");
-
-        ExpectChanges("开启常驻：A、P 开启", GroupPlanner.EnablePersistent(cfg, p.Id), "+A", "+P");
-
-        var toX = GroupPlanner.SwitchExclusive(cfg, x.Id);
-        ExpectChanges("切入打本：A 已由常驻保持，开启 B；钓鱼独有的 C 被清扫关闭", toX, "+B", "-C");
-
-        var toY = GroupPlanner.SwitchExclusive(cfg, y.Id);
-        ExpectChanges("打本→钓鱼：常驻持有的 A 不关，B 为交集不动，仅开启 C", toY, "+C");
-
-        var deactivate = GroupPlanner.DeactivateExclusive(cfg);
-        ExpectChanges("关闭钓鱼：B、C 关闭，A、P 仍由常驻保持", deactivate, "-B", "-C");
-
-        var off = GroupPlanner.DisablePersistent(cfg, p.Id);
-        ExpectChanges("常驻也关闭后：A、P 关闭", off, "-A", "-P");
-    }
-
     private static void TestExclusiveSwitchSweepsInactiveExclusives()
     {
         var cfg = new Configuration();
@@ -168,68 +157,37 @@ internal static class Program
     private static void TestActivateFromNone()
     {
         var cfg = new Configuration();
-        var p = Persistent(cfg, "基础", "A");
-        GroupPlanner.EnablePersistent(cfg, p.Id);
+        ExpectChanges("常驻：设为常驻 A", GroupPlanner.AddPersistent(cfg, "A"), "+A");
         var x = Exclusive(cfg, "打本", "A", "B");
 
         var changes = GroupPlanner.SwitchExclusive(cfg, x.Id);
-        ExpectChanges("从无情景激活：常驻持有的 A 不重复开启，仅开启 B", changes, "+B");
+        ExpectChanges("从无情景激活：常驻 A 不重复开启，仅开启 B", changes, "+B");
     }
 
     private static void TestAddRemoveMembers()
     {
         var cfg = new Configuration();
-        var pOn = Persistent(cfg, "开启常驻", "X");
-        GroupPlanner.EnablePersistent(cfg, pOn.Id);
-        var pOff = Persistent(cfg, "未开启常驻");
+        ExpectChanges("常驻：设为常驻 X", GroupPlanner.AddPersistent(cfg, "X"), "+X");
         var xOn = Exclusive(cfg, "激活情景", "X");
         var xOff = Exclusive(cfg, "未激活情景");
 
-        ExpectChanges("加入已开启常驻：立即开启", GroupPlanner.AddToGroup(cfg, pOn.Id, "N1"), "+N1");
-        ExpectChanges("重复加入不产生变更", GroupPlanner.AddToGroup(cfg, pOn.Id, "N1"));
-        ExpectChanges("加入未开启常驻：不改变状态", GroupPlanner.AddToGroup(cfg, pOff.Id, "N2"));
         ExpectChanges("加入未激活情景：不改变状态", GroupPlanner.AddToGroup(cfg, xOff.Id, "N3"));
-
         GroupPlanner.SwitchExclusive(cfg, xOn.Id);
         ExpectChanges("加入当前激活情景：立即开启", GroupPlanner.AddToGroup(cfg, xOn.Id, "N4"), "+N4");
+        ExpectChanges("移出当前激活情景（唯一持有者）：关闭", GroupPlanner.RemoveFromGroup(cfg, xOn.Id, "N4"), "-N4");
+        ExpectChanges("移出未激活情景：不改变状态", GroupPlanner.RemoveFromGroup(cfg, xOff.Id, "N3"));
 
-        ExpectChanges("移出已开启常驻（唯一持有者）：关闭", GroupPlanner.RemoveFromGroup(cfg, pOn.Id, "N1"), "-N1");
-        ExpectChanges("移出未生效集合：不改变状态", GroupPlanner.RemoveFromGroup(cfg, pOff.Id, "N2"));
-        ExpectChanges("移出当前情景：关闭", GroupPlanner.RemoveFromGroup(cfg, xOn.Id, "N4"), "-N4");
-
-        // 共享：从已激活情景移出，但仍被已开启常驻持有 → 不关闭
-        GroupPlanner.AddToGroup(cfg, pOn.Id, "S");
-        GroupPlanner.AddToGroup(cfg, xOn.Id, "S");
-        ExpectChanges("移出当前情景但常驻仍持有：不关闭", GroupPlanner.RemoveFromGroup(cfg, xOn.Id, "S"));
-        Check("插件 S 已不在情景中", !GroupPlanner.IsInGroup(xOn, "S") && GroupPlanner.IsInGroup(pOn, "S"));
-    }
-
-    private static void TestAddMemberAlreadyHeldByOtherGroup()
-    {
-        var cfg = new Configuration();
-        var p1 = Persistent(cfg, "G1", "A");
-        var p2 = Persistent(cfg, "G2");
-        GroupPlanner.EnablePersistent(cfg, p1.Id);
-        GroupPlanner.AddToGroup(cfg, p2.Id, "A");
-        GroupPlanner.EnablePersistent(cfg, p2.Id);
-
-        // A 已由 G1 持有；加入已开启的 G2 无需再次产生开启动作。
-        var g3 = Persistent(cfg, "G3");
-        GroupPlanner.EnablePersistent(cfg, g3.Id);
-        ExpectChanges("已由其他集合保持开启的插件加入：无需再次开启", GroupPlanner.AddToGroup(cfg, g3.Id, "A"));
+        // 共享：加入当前情景但已是常驻 → 不需要再开启；从当前情景移出后仍由常驻持有，不关闭。
+        ExpectChanges("已常驻插件加入当前情景：无需再次开启", GroupPlanner.AddToGroup(cfg, xOn.Id, "X"));
+        ExpectChanges("移出当前情景但常驻仍持有：不关闭", GroupPlanner.RemoveFromGroup(cfg, xOn.Id, "X"));
+        Check("插件 X 已不在情景中但仍为常驻", !GroupPlanner.IsInGroup(xOn, "X") && GroupPlanner.IsPersistent(cfg, "X") && GroupPlanner.IsLockedOn(cfg, "X", out _));
     }
 
     private static void TestDeleteGroup()
     {
         var cfg = new Configuration();
-        var p = Persistent(cfg, "常驻", "A", "B");
         var x = Exclusive(cfg, "情景", "B", "C");
-        GroupPlanner.EnablePersistent(cfg, p.Id);
         GroupPlanner.SwitchExclusive(cfg, x.Id);
-
-        var delP = GroupPlanner.DeleteGroup(cfg, p.Id);
-        ExpectChanges("删除开启的常驻：A 关闭，B 仍由当前情景持有", delP, "-A");
-        Check("常驻已移除", GroupPlanner.FindGroup(cfg, p.Id) == null);
 
         var delX = GroupPlanner.DeleteGroup(cfg, x.Id);
         ExpectChanges("删除当前情景：B、C 关闭", delX, "-B", "-C");
@@ -242,13 +200,12 @@ internal static class Program
     private static void TestManualToggleRules()
     {
         var cfg = new Configuration();
-        var p = Persistent(cfg, "常驻", "A");
+        ExpectChanges("常驻：设为常驻 A", GroupPlanner.AddPersistent(cfg, "A"), "+A");
         var x = Exclusive(cfg, "情景", "B");
-        var idle = Exclusive(cfg, "闲置情景", "C");
-        GroupPlanner.EnablePersistent(cfg, p.Id);
+        Exclusive(cfg, "闲置情景", "C");
         GroupPlanner.SwitchExclusive(cfg, x.Id);
 
-        Check("已开启常驻成员禁止单独关闭", !GroupPlanner.CanManuallyDisable(cfg, "A", out var r1) && r1.Contains("常驻集合「常驻」"));
+        Check("常驻插件禁止单独关闭", !GroupPlanner.CanManuallyDisable(cfg, "A", out var r1) && r1.Contains("常驻"));
         Check("当前情景成员禁止单独关闭", !GroupPlanner.CanManuallyDisable(cfg, "B", out var r2) && r2.Contains("当前情景模式「情景」"));
         Check("未激活情景成员允许单独关闭", GroupPlanner.CanManuallyDisable(cfg, "C", out _));
         Check("未分组插件允许单独关闭", GroupPlanner.CanManuallyDisable(cfg, "Z", out _));
@@ -263,10 +220,10 @@ internal static class Program
         }
         catch (InvalidOperationException ex)
         {
-            thrown = ex.Message.Contains("常驻集合「常驻」");
+            thrown = ex.Message.Contains("常驻");
         }
 
-        Check("手动关闭被锁定插件会抛出带原因的异常", thrown);
+        Check("手动关闭常驻插件会抛出带原因的异常", thrown);
 
         var manualOff = GroupPlanner.ManualToggle(cfg, "C", false);
         ExpectChanges("手动关闭未锁定插件", manualOff, "-C");
@@ -275,15 +232,17 @@ internal static class Program
     private static void TestReapply()
     {
         var cfg = new Configuration();
-        var p = Persistent(cfg, "常驻", "A");
+        ExpectChanges("常驻：设为常驻 A", GroupPlanner.AddPersistent(cfg, "A"), "+A");
         var x = Exclusive(cfg, "情景", "B", "A");
-        var idle = Exclusive(cfg, "闲置", "C");
-        GroupPlanner.EnablePersistent(cfg, p.Id);
+        Exclusive(cfg, "闲置", "C");
         GroupPlanner.SwitchExclusive(cfg, x.Id);
 
         var changes = GroupPlanner.Reapply(cfg);
-        // 受管插件：A（常驻+当前情景）、B（当前情景）、C（仅未激活情景）。
-        ExpectChanges("重新应用：受管插件按规则给出目标状态", changes, "+A", "+B", "-C");
+        // 受管插件：A（常驻+当前情景）、B（当前情景）、C（仅未激活情景）；常驻不在任何情景的也要保持开启。
+        ExpectChanges("重新应用：常驻与受管插件按规则给出目标状态", changes, "+A", "+B", "-C");
+
+        GroupPlanner.AddPersistent(cfg, "P");
+        ExpectChanges("重新应用：不在任何情景中的常驻插件也给出开启", GroupPlanner.Reapply(cfg), "+A", "+B", "-C", "+P");
     }
 
     private static void TestGroupNameAndNormalize()
@@ -294,13 +253,13 @@ internal static class Program
         Check("重名非法", GroupPlanner.ValidateGroupName(cfg, "打本") != null);
         Check("同名改自己合法", GroupPlanner.ValidateGroupName(cfg, "打本", g.Id) == null);
         Check("超长非法", GroupPlanner.ValidateGroupName(cfg, new string('x', GroupPlanner.MaxGroupNameLength + 1)) != null);
-        GroupPlanner.CreateGroup(cfg, "ABC", GroupType.Persistent);
+        GroupPlanner.CreateGroup(cfg, "ABC", GroupType.Exclusive);
         Check("大小写不同视为重名", GroupPlanner.ValidateGroupName(cfg, "ABC") != null && GroupPlanner.ValidateGroupName(cfg, "abc") != null);
 
         var renamed = false;
         try
         {
-            GroupPlanner.CreateGroup(cfg, "打本", GroupType.Persistent);
+            GroupPlanner.CreateGroup(cfg, "打本", GroupType.Exclusive);
         }
         catch (ArgumentException)
         {
@@ -319,16 +278,42 @@ internal static class Program
             Groups = new List<PluginGroup>
             {
                 new() { Id = "g1", Name = "  ", Type = GroupType.Exclusive, Enabled = true, Plugins = new List<string> { "A", "A", "", "B" } },
-                new() { Id = "g1", Name = "重复Id", Type = GroupType.Persistent, Enabled = true, Plugins = null! },
+                new() { Id = "g1", Name = "重复Id", Type = GroupType.Exclusive, Enabled = true, Plugins = null! },
             },
         };
         dirty.Normalize();
         Check("Normalize：空名称补默认名", dirty.Groups[0].Name == "未命名集合");
-        Check("Normalize：互斥集合 Enabled 清零", !dirty.Groups[0].Enabled);
+        Check("Normalize：互斥集合 Enabled 清零", !dirty.Groups[0].Enabled && !dirty.Groups[1].Enabled);
         Check("Normalize：成员去重去空", dirty.Groups[0].Plugins.SequenceEqual(new[] { "A", "B" }));
         Check("Normalize：重复 Id 被重新分配", dirty.Groups[0].Id != dirty.Groups[1].Id);
         Check("Normalize：悬空的 ActiveExclusiveId 清空", dirty.ActiveExclusiveId == null);
         Check("Normalize：空成员列表补齐", dirty.Groups[1].Plugins != null);
+    }
+
+    private static void TestLegacyPersistentMigration()
+    {
+        // 旧版配置：常驻是「集合」，升级后并入全局常驻列表，常驻集合本身移除。
+        var legacy = new Configuration
+        {
+            ActiveExclusiveId = "x1",
+            PersistentPlugins = null!,
+            Groups = new List<PluginGroup>
+            {
+                new() { Id = "p1", Name = "旧常驻开", Type = GroupType.Persistent, Enabled = true, Plugins = new List<string> { "A", "A", "", "B" } },
+                new() { Id = "p2", Name = "旧常驻关", Type = GroupType.Persistent, Enabled = false, Plugins = new List<string> { "C" } },
+                new() { Id = "x1", Name = "情景", Type = GroupType.Exclusive, Plugins = new List<string> { "D" } },
+            },
+        };
+
+        legacy.Normalize();
+        Check("Normalize 迁移：旧常驻集合被移除（只剩情景模式）",
+            legacy.Groups.Count == 1 && legacy.Groups.All(g => g.Type == GroupType.Exclusive && g.Id == "x1"));
+        Check("Normalize 迁移：已开启旧常驻集合的成员并入全局常驻列表（去重去空）",
+            legacy.PersistentPlugins.SequenceEqual(new[] { "A", "B" }));
+        Check("Normalize 迁移：未开启旧常驻集合不并入常驻", !legacy.PersistentPlugins.Contains("C"));
+        Check("Normalize 迁移：情景模式与 ActiveExclusiveId 保持", legacy.ActiveExclusiveId == "x1");
+        Check("Normalize 迁移：迁移后的常驻插件被锁定并被规则要求开启",
+            legacy.PersistentPlugins.All(p => GroupPlanner.IsLockedOn(legacy, p, out _) && GroupPlanner.IsWantedByGroups(legacy, p)));
     }
 
     private static void TestSwitchToSameExclusiveIsNoOpForMembers()
@@ -354,12 +339,12 @@ internal static class Program
             new("  ", new[] { "C" }),
         };
 
-        var (created, outcomes) = GroupPlanner.ImportFromCollections(cfg, GroupType.Exclusive, sources, installed);
+        var (created, outcomes) = GroupPlanner.ImportFromCollections(cfg, sources, installed);
 
         Check("导入：成功创建一个/空名与无成员按规则跳过", created.Count == 2);
         var first = created[0];
         Check("导入：名称与成员正确（去重、过滤未安装）", first.Name == "打本" && first.Plugins.SequenceEqual(new[] { "A", "B" }));
-        Check("导入：互斥集合默认未激活且 Enabled=false", first.Type == GroupType.Exclusive && !first.Enabled && cfg.ActiveExclusiveId == null);
+        Check("导入：导入为情景模式且默认未激活", first.Type == GroupType.Exclusive && !first.Enabled && cfg.ActiveExclusiveId == null);
         Check("导入：空来源被跳过并说明原因", outcomes[1].CreatedGroupId == null && outcomes[1].Message.Contains("没有启用的插件"));
         Check("导入：全未安装的来源被跳过并说明原因", outcomes[2].CreatedGroupId == null && outcomes[2].Message.Contains("未安装"));
         Check("导入：空名称来源使用默认名", created[1].Name == "导入的集合" && created[1].Type == GroupType.Exclusive);
@@ -367,13 +352,13 @@ internal static class Program
 
         // 不过滤（installed == null）时全部保留
         var cfg2 = new Configuration();
-        var (created2, _) = GroupPlanner.ImportFromCollections(cfg2, GroupType.Persistent, new[] { new ImportSource("常驻", new[] { "A", "X" }) });
-        Check("导入：不传已安装集合时不过滤成员", created2.Count == 1 && created2[0].Plugins.SequenceEqual(new[] { "A", "X" }) && created2[0].Type == GroupType.Persistent && !created2[0].Enabled);
+        var (created2, _) = GroupPlanner.ImportFromCollections(cfg2, new[] { new ImportSource("导入", new[] { "A", "X" }) });
+        Check("导入：不传已安装集合时不过滤成员", created2.Count == 1 && created2[0].Plugins.SequenceEqual(new[] { "A", "X" }) && created2[0].Type == GroupType.Exclusive && !created2[0].Enabled);
 
         // 名称重名
         var cfg3 = new Configuration();
-        Persistent(cfg3, "打本", "Z");
-        var (created3, _) = GroupPlanner.ImportFromCollections(cfg3, GroupType.Persistent, new[] { new ImportSource("打本", new[] { "A" }) });
+        Exclusive(cfg3, "打本", "Z");
+        var (created3, _) = GroupPlanner.ImportFromCollections(cfg3, new[] { new ImportSource("打本", new[] { "A" }) });
         Check("导入：重名时追加 (2)", created3.Count == 1 && created3[0].Name == "打本 (2)");
     }
 
@@ -388,7 +373,7 @@ internal static class Program
             new ImportSource(longName, new[] { "C" }),
         };
 
-        var (created, _) = GroupPlanner.ImportFromCollections(cfg, GroupType.Persistent, sources);
+        var (created, _) = GroupPlanner.ImportFromCollections(cfg, sources);
         Check("导入：超长名称截断到上限", created.Count == 3 && created.All(g => g.Name.Length <= GroupPlanner.MaxGroupNameLength));
         Check("导入：超长同名依次追加后缀", created[1].Name.EndsWith(" (2)") && created[2].Name.EndsWith(" (3)"));
         Check("导入：生成名称全部合法且互不相同",
@@ -416,17 +401,16 @@ internal static class Program
         ExpectChanges("收藏夹：切换情景不触碰仅收藏的插件", GroupPlanner.SwitchExclusive(cfg, y.Id), "-A", "+B");
         Check("收藏夹：移出返回 true，再移出返回 false", GroupPlanner.RemoveFavorite(cfg, "F") && !GroupPlanner.RemoveFavorite(cfg, "F") && cfg.Favorites.Count == 0);
 
-        // 收藏插件与常驻/情景的关系：被已开启常驻或当前情景持有时禁止关闭；解除持有后可自由开关（收藏夹本身不锁）。
+        // 收藏插件与常驻/情景的关系：被常驻或当前情景持有时禁止关闭；解除持有后可自由开关（收藏夹本身不锁）。
         GroupPlanner.AddFavorite(cfg, "A");
         Check("收藏夹：仅收藏（未分组）可手动关闭", GroupPlanner.CanManuallyDisable(cfg, "A", out _));
-        var p = Persistent(cfg, "常驻", "A");
-        GroupPlanner.EnablePersistent(cfg, p.Id);
-        Check("收藏夹：同时被已开启常驻持有时禁止关闭并给出原因",
-            !GroupPlanner.CanManuallyDisable(cfg, "A", out var reasonFav) && reasonFav.Contains("常驻集合「常驻」"));
-        Check("收藏夹：被常驻持有后手动关闭被拒绝", CatchManualOff(cfg, "A"));
-        var stillLockedAfterPersistentOff = GroupPlanner.DisablePersistent(cfg, p.Id);
-        Check("收藏夹：关闭常驻后再无规则持有（但当前情景 Y 不含 A）", !GroupPlanner.IsLockedOn(cfg, "A", out _));
-        ExpectChanges("收藏夹：关闭常驻只按规则关闭成员", stillLockedAfterPersistentOff, "-A");
+        ExpectChanges("常驻：设为常驻 A", GroupPlanner.AddPersistent(cfg, "A"), "+A");
+        Check("收藏夹：同时为常驻时禁止关闭并给出原因",
+            !GroupPlanner.CanManuallyDisable(cfg, "A", out var reasonFav) && reasonFav.Contains("常驻"));
+        Check("收藏夹：被常驻锁定后手动关闭被拒绝", CatchManualOff(cfg, "A"));
+        var removedPersistent = GroupPlanner.RemovePersistent(cfg, "A");
+        Check("收藏夹：移除常驻后再无规则持有（当前情景 Y 不含 A）", !GroupPlanner.IsLockedOn(cfg, "A", out _));
+        ExpectChanges("收藏夹：移除常驻只按规则关闭该插件", removedPersistent, "-A");
         ExpectChanges("收藏夹：解除锁定后允许自由开启", GroupPlanner.ManualToggle(cfg, "A", true), "+A");
         Check("收藏夹：解除锁定后允许再关闭", GroupPlanner.CanManuallyDisable(cfg, "A", out _));
 
@@ -499,13 +483,6 @@ internal static class Program
     }
 
     // ==================== 辅助 ====================
-
-    private static PluginGroup Persistent(Configuration cfg, string name, params string[] plugins)
-    {
-        var g = GroupPlanner.CreateGroup(cfg, name, GroupType.Persistent);
-        g.Plugins.AddRange(plugins);
-        return g;
-    }
 
     private static PluginGroup Exclusive(Configuration cfg, string name, params string[] plugins)
     {

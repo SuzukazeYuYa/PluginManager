@@ -10,9 +10,9 @@ namespace PluginManager.Core;
 /// </summary>
 public sealed partial class Configuration
 {
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 2;
 
-    /// <summary>全部集合（常驻集合与互斥集合按 <see cref="PluginGroup.Type"/> 区分）。</summary>
+    /// <summary>全部集合（仅情景模式/互斥集合；常驻已改为全局唯一的常驻插件列表）。</summary>
     public List<PluginGroup> Groups { get; set; } = new();
 
     /// <summary>当前激活的互斥集合 Id；null 表示没有激活任何情景模式。</summary>
@@ -25,13 +25,31 @@ public sealed partial class Configuration
     public List<string> Favorites { get; set; } = new();
 
     /// <summary>
+    /// 常驻插件（全局唯一）：在列表中的插件始终开启、优先级最高，不会被手动关闭或情景切换/关闭关闭；
+    /// 只有移出常驻才会解除强制开启。列表顺序即首页显示顺序。
+    /// </summary>
+    public List<string> PersistentPlugins { get; set; } = new();
+
+    /// <summary>
     /// 修正从磁盘读入的配置，保证后续逻辑依赖的不变量：Id 非空且唯一、名称非空、成员无空项且不重复、
-    /// 互斥集合不带 Enabled、ActiveExclusiveId 必须指向存在的互斥集合。
+    /// 互斥集合不带 Enabled、ActiveExclusiveId 必须指向存在的互斥集合；并兼容旧版配置（把已开启的旧常驻集合成员
+    /// 并入全局常驻列表后丢弃常驻集合）。
     /// </summary>
     public void Normalize()
     {
         Groups ??= new List<PluginGroup>();
         Groups.RemoveAll(g => g == null || string.IsNullOrWhiteSpace(g.Id));
+
+        PersistentPlugins ??= new List<string>();
+
+        // 兼容旧版「常驻集合」：旧配置里处于开启状态的常驻集合，其成员并入全局常驻列表（保持升级前一直开启的状态）；
+        // 未开启的旧常驻集合只是分组数据，直接丢弃。常驻已不再按集合分组，所有常驻集合本身也一并移除。
+        foreach (var legacy in Groups.Where(g => g.Type == GroupType.Persistent))
+        {
+            if (legacy.Enabled && legacy.Plugins != null)
+                PersistentPlugins.AddRange(legacy.Plugins);
+        }
+        Groups.RemoveAll(g => g.Type == GroupType.Persistent);
 
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var group in Groups)
@@ -64,6 +82,11 @@ public sealed partial class Configuration
 
         Favorites ??= new List<string>();
         Favorites = Favorites
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        PersistentPlugins = PersistentPlugins
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Distinct(StringComparer.Ordinal)
             .ToList();

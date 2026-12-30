@@ -8,8 +8,9 @@ namespace PluginManager.Core;
 /// 分组规则的唯一决策入口。只计算“各插件目标应处于什么状态”并更新配置中的集合状态，不触碰 Dalamud 运行时。
 ///
 /// 核心口径：
-///   由分组规则保持开启的插件 = 所有「已开启的常驻集合」的成员 ∪「当前激活的互斥集合」的成员。
-///   未加入任何集合的插件不受分组规则约束，由用户单独开关，分组操作也不会触碰它们。
+///   常驻插件（全局唯一列表 <see cref="Configuration.PersistentPlugins"/>）优先级最高，始终开启；
+///   由规则保持开启的插件 = 常驻插件 ∪「当前激活的互斥集合（情景模式）」的成员。
+///   未加入常驻也不属于任何情景的插件不受规则约束，由用户单独开关，分组操作也不会触碰它们。
 /// </summary>
 public static class GroupPlanner
 {
@@ -30,45 +31,38 @@ public static class GroupPlanner
         return config.Groups.FirstOrDefault(g => g.Id == config.ActiveExclusiveId && g.Type == GroupType.Exclusive);
     }
 
+    /// <summary>插件是否在全局常驻列表中（常驻 = 始终开启、优先级最高）。</summary>
+    public static bool IsPersistent(Configuration config, string internalName) =>
+        config.PersistentPlugins.Contains(internalName, StringComparer.Ordinal);
+
     /// <summary>
-    /// 判断插件是否被分组规则“锁定为开启”（已开启的常驻集合或当前激活的互斥集合持有它）。
-    /// 被锁定的插件不允许单独关闭，必须先把对应集合关掉或把插件移出成员。
+    /// 判断插件是否被规则“锁定为开启”（常驻列表或当前激活的互斥集合持有它）。
+    /// 被锁定的插件不允许单独关闭：常驻插件需先移出常驻，情景插件需关闭情景或把插件移出成员。
     /// </summary>
     public static bool IsLockedOn(Configuration config, string internalName, out List<string> holders)
     {
         holders = new List<string>();
-        foreach (var group in config.Groups)
-        {
-            if (!IsInGroup(group, internalName))
-                continue;
+        if (IsPersistent(config, internalName))
+            holders.Add("常驻");
 
-            if (group.Type == GroupType.Persistent && group.Enabled)
-                holders.Add($"常驻集合「{group.Name}」");
-            else if (group.Type == GroupType.Exclusive && group.Id == config.ActiveExclusiveId)
-                holders.Add($"当前情景模式「{group.Name}」");
-        }
+        var active = GetActiveExclusive(config);
+        if (active != null && IsInGroup(active, internalName))
+            holders.Add($"当前情景模式「{active.Name}」");
 
         return holders.Count > 0;
     }
 
     public static bool IsManaged(Configuration config, string internalName) =>
-        config.Groups.Any(g => IsInGroup(g, internalName));
+        IsPersistent(config, internalName) || config.Groups.Any(g => IsInGroup(g, internalName));
 
-    /// <summary>按当前集合状态，该插件是否应由分组规则保持开启。</summary>
+    /// <summary>按当前常驻与情景状态，该插件是否应由规则保持开启（常驻优先级最高，恒为 true）。</summary>
     public static bool IsWantedByGroups(Configuration config, string internalName)
     {
-        foreach (var group in config.Groups)
-        {
-            if (!IsInGroup(group, internalName))
-                continue;
+        if (IsPersistent(config, internalName))
+            return true;
 
-            if (group.Type == GroupType.Persistent && group.Enabled)
-                return true;
-            if (group.Type == GroupType.Exclusive && group.Id == config.ActiveExclusiveId)
-                return true;
-        }
-
-        return false;
+        var active = GetActiveExclusive(config);
+        return active != null && IsInGroup(active, internalName);
     }
 
     // ==================== 集合增删改（不产生运行时变更） ====================
@@ -86,7 +80,7 @@ public static class GroupPlanner
         return null;
     }
 
-    /// <summary>新建集合。新集合一律为未开启/未激活状态，避免装配成员时意外改变插件运行状态。</summary>
+    /// <summary>新建集合。新集合一律为未激活状态，避免装配成员时意外改变插件运行状态。</summary>
     public static PluginGroup CreateGroup(Configuration config, string name, GroupType type)
     {
         var error = ValidateGroupName(config, name);
@@ -113,58 +107,35 @@ public static class GroupPlanner
         group.Name = newName.Trim();
     }
 
-    // ==================== 常驻集合 ====================
+    // ==================== 常驻（全局唯一列表，始终开启、优先级最高） ====================
 
-    /// <summary>开启常驻集合：其全部成员插件目标为开启。</summary>
-    public static List<PluginChange> EnablePersistent(Configuration config, string groupId)
+    /// <summary>
+    /// 把插件设为常驻（加入全局常驻列表），并立即产生开启该插件的变更。
+    /// 已在常驻列表或名称为空时返回空列表。
+    /// </summary>
+    public static List<PluginChange> AddPersistent(Configuration config, string internalName)
     {
-        var group = RequireGroup(config, groupId);
-        if (group.Type != GroupType.Persistent)
-            throw new InvalidOperationException("只有常驻集合可以开启/关闭");
-
         var changes = new List<PluginChange>();
-        if (group.Enabled)
+        if (string.IsNullOrWhiteSpace(internalName) || IsPersistent(config, internalName))
             return changes;
 
-        group.Enabled = true;
-        foreach (var plugin in group.Plugins)
-            changes.Add(new PluginChange(plugin, true, $"开启常驻集合「{group.Name}」"));
+        config.PersistentPlugins.Add(internalName);
+        changes.Add(new PluginChange(internalName, true, "设为常驻（始终开启）"));
         return changes;
     }
 
     /// <summary>
-    /// 关闭常驻集合：其成员插件中，仍被其他已开启常驻集合或当前情景模式持有的保持不动，其余目标为关闭。
+    /// 把插件移出常驻列表。常驻解除后，若它也不再被当前激活的情景持有，则产生关闭该插件的变更；
+    /// 仍被当前情景持有时保持开启（由情景继续持有）。不在常驻列表时返回空列表。
     /// </summary>
-    public static List<PluginChange> DisablePersistent(Configuration config, string groupId)
+    public static List<PluginChange> RemovePersistent(Configuration config, string internalName)
     {
-        var group = RequireGroup(config, groupId);
-        if (group.Type != GroupType.Persistent)
-            throw new InvalidOperationException("只有常驻集合可以开启/关闭");
-
         var changes = new List<PluginChange>();
-        if (!group.Enabled)
+        if (!config.PersistentPlugins.Remove(internalName))
             return changes;
 
-        group.Enabled = false;
-
-        var stillHeld = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var other in config.Groups)
-        {
-            if (other.Id == group.Id)
-                continue;
-
-            if (other.Type == GroupType.Persistent && other.Enabled)
-                stillHeld.UnionWith(other.Plugins);
-            else if (other.Type == GroupType.Exclusive && other.Id == config.ActiveExclusiveId)
-                stillHeld.UnionWith(other.Plugins);
-        }
-
-        foreach (var plugin in group.Plugins)
-        {
-            if (!stillHeld.Contains(plugin))
-                changes.Add(new PluginChange(plugin, false, $"关闭常驻集合「{group.Name}」"));
-        }
-
+        if (!IsWantedByGroups(config, internalName))
+            changes.Add(new PluginChange(internalName, false, "移除常驻"));
         return changes;
     }
 
@@ -172,9 +143,9 @@ public static class GroupPlanner
 
     /// <summary>
     /// 切换到目标互斥集合：
-    ///   1) 其他互斥集合（含当前激活的与未激活的）中，不属于目标集合、也不由已开启常驻集合持有的插件 → 关闭；
-    ///   2) 目标集合中，切换前不在当前情景里的插件 → 开启（切换前后都在的插件不动）；
-    ///   3) 已开启常驻集合持有的插件始终不会被关闭。
+    ///   1) 其他互斥集合（含当前激活的与未激活的）中，不属于目标集合、也不是常驻插件的 → 关闭；
+    ///   2) 目标集合中，切换前不在当前情景里的插件 → 开启（切换前后都在的插件不动；常驻插件已始终开启，不重复生成变更）；
+    ///   3) 常驻插件始终不会被关闭（优先级最高）。
     /// </summary>
     public static List<PluginChange> SwitchExclusive(Configuration config, string groupId)
     {
@@ -185,14 +156,14 @@ public static class GroupPlanner
         var changes = new List<PluginChange>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        var persistentOn = CollectEnabledPersistentPlugins(config);
+        var persistent = new HashSet<string>(config.PersistentPlugins, StringComparer.Ordinal);
         var previous = GetActiveExclusive(config);
         var previousPlugins = previous == null
             ? new HashSet<string>(StringComparer.Ordinal)
             : new HashSet<string>(previous.Plugins, StringComparer.Ordinal);
         var targetPlugins = new HashSet<string>(target.Plugins, StringComparer.Ordinal);
 
-        // 1) 关闭其他互斥集合独有的插件（常驻持有的、目标集合也包含的除外）。
+        // 1) 关闭其他互斥集合独有的插件（常驻的、目标集合也包含的除外）。
         foreach (var other in config.Groups)
         {
             if (other.Type != GroupType.Exclusive || other.Id == target.Id)
@@ -200,19 +171,19 @@ public static class GroupPlanner
 
             foreach (var plugin in other.Plugins)
             {
-                if (targetPlugins.Contains(plugin) || persistentOn.Contains(plugin))
+                if (targetPlugins.Contains(plugin) || persistent.Contains(plugin))
                     continue;
                 if (seen.Add(plugin))
                     changes.Add(new PluginChange(plugin, false, $"切换情景模式：关闭互斥集合「{other.Name}」的插件"));
             }
         }
 
-        // 2) 开启目标集合中、切换前不在当前情景里的插件；交集插件保持不动。
+        // 2) 开启目标集合中、切换前不在当前情景里的插件；交集插件与常驻插件保持不动。
         foreach (var plugin in target.Plugins)
         {
             if (previousPlugins.Contains(plugin))
                 continue;
-            if (persistentOn.Contains(plugin))
+            if (persistent.Contains(plugin))
                 continue;
             if (seen.Add(plugin))
                 changes.Add(new PluginChange(plugin, true, $"切换情景模式：开启「{target.Name}」的插件"));
@@ -222,7 +193,7 @@ public static class GroupPlanner
         return changes;
     }
 
-    /// <summary>关闭当前情景模式：其成员插件中，未被已开启常驻集合持有的目标为关闭。</summary>
+    /// <summary>关闭当前情景模式：其成员插件中，不是常驻插件的目标为关闭（常驻插件始终开启）。</summary>
     public static List<PluginChange> DeactivateExclusive(Configuration config)
     {
         var changes = new List<PluginChange>();
@@ -233,10 +204,10 @@ public static class GroupPlanner
             return changes;
         }
 
-        var persistentOn = CollectEnabledPersistentPlugins(config);
+        var persistent = new HashSet<string>(config.PersistentPlugins, StringComparer.Ordinal);
         foreach (var plugin in active.Plugins)
         {
-            if (!persistentOn.Contains(plugin))
+            if (!persistent.Contains(plugin))
                 changes.Add(new PluginChange(plugin, false, $"关闭情景模式「{active.Name}」"));
         }
 
@@ -255,13 +226,13 @@ public static class GroupPlanner
 
         group.Plugins.Add(internalName);
 
-        if (IsHoldingOn(group, config) && !IsWantedByOtherGroup(config, internalName, group.Id))
+        if (IsHoldingOn(group, config) && !IsWantedByOtherSource(config, internalName, group.Id))
         {
             changes.Add(new PluginChange(
                 internalName,
                 true,
                 group.Type == GroupType.Persistent
-                    ? $"加入已开启的常驻集合「{group.Name}」"
+                    ? $"加入常驻列表"
                     : $"加入当前情景模式「{group.Name}」"));
         }
 
@@ -269,8 +240,7 @@ public static class GroupPlanner
     }
 
     /// <summary>
-    /// 从集合移出插件。若集合此前正持有它（已开启的常驻集合 / 当前情景模式），
-    /// 且移出后不再被其他已开启集合或当前情景持有，则目标为关闭。
+    /// 从集合移出插件。若集合此前正持有它（当前情景模式），且移出后不再被常驻或当前情景持有，则目标为关闭。
     /// </summary>
     public static List<PluginChange> RemoveFromGroup(Configuration config, string groupId, string internalName)
     {
@@ -291,23 +261,15 @@ public static class GroupPlanner
     }
 
     /// <summary>
-    /// 删除集合。若删除的是开启中的常驻集合或当前激活的互斥集合，按“关闭集合/关闭情景模式”的规则处理成员插件。
+    /// 删除情景模式。若删除的是当前激活的情景，按“关闭情景模式”的规则处理成员插件（常驻插件不受影响）。
     /// </summary>
     public static List<PluginChange> DeleteGroup(Configuration config, string groupId)
     {
         var group = RequireGroup(config, groupId);
 
-        List<PluginChange> changes;
-        if (group.Type == GroupType.Persistent)
-        {
-            changes = DisablePersistent(config, groupId);
-        }
-        else
-        {
-            changes = config.ActiveExclusiveId == group.Id
-                ? DeactivateExclusive(config)
-                : new List<PluginChange>();
-        }
+        var changes = config.ActiveExclusiveId == group.Id
+            ? DeactivateExclusive(config)
+            : new List<PluginChange>();
 
         config.Groups.Remove(group);
         if (config.ActiveExclusiveId == group.Id)
@@ -317,12 +279,12 @@ public static class GroupPlanner
 
     // ==================== 手动开关与重新应用 ====================
 
-    /// <summary>被分组规则锁定开启的插件不允许单独关闭；返回 false 时 <paramref name="reason"/> 说明被谁持有。</summary>
+    /// <summary>被规则锁定开启的插件不允许单独关闭；返回 false 时 <paramref name="reason"/> 说明被谁持有。</summary>
     public static bool CanManuallyDisable(Configuration config, string internalName, out string reason)
     {
         if (IsLockedOn(config, internalName, out var holders))
         {
-            reason = "由" + string.Join("、", holders) + "保持开启；请先关闭集合或把插件移出成员";
+            reason = "由" + string.Join("、", holders) + "保持开启，无法单独关闭；常驻插件需先移除常驻，情景插件请关闭情景或移出成员";
             return false;
         }
 
@@ -343,13 +305,19 @@ public static class GroupPlanner
     }
 
     /// <summary>
-    /// 重新应用分组规则：为所有已加入集合的插件生成目标状态（未分组的插件不受影响）。
-    /// 用于修正用户在别处手动改过开关后与分组规则不一致的情况。
+    /// 重新应用分组规则：常驻插件一律开启；情景模式成员按当前情景是否激活给出目标状态。
+    /// 既非常驻也不属于任何情景的插件不受影响。
     /// </summary>
     public static List<PluginChange> Reapply(Configuration config)
     {
         var changes = new List<PluginChange>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var plugin in config.PersistentPlugins)
+        {
+            if (seen.Add(plugin))
+                changes.Add(new PluginChange(plugin, true, "重新应用：常驻插件保持开启"));
+        }
 
         foreach (var group in config.Groups)
         {
@@ -409,19 +377,18 @@ public static class GroupPlanner
     // ==================== 从外部合集导入 ====================
 
     /// <summary>
-    /// 把外部合集（如卫月原生「合集」）导入为新的集合。只搬运数据，不改变任何插件运行状态：
-    /// 新集合一律未开启/未激活；成员只保留当前已安装的插件（<paramref name="installedInternalNames"/> 为 null 时不过滤）；
+    /// 把外部合集（如卫月原生「合集」）导入为新的情景模式（互斥集合）。只搬运数据，不改变任何插件运行状态：
+    /// 新情景一律未激活；成员只保留当前已安装的插件（<paramref name="installedInternalNames"/> 为 null 时不过滤）；
     /// 名称与原集合一致，重名时自动追加 " (2)"、" (3)"… 并保证不超过长度上限；没有可导入成员的来源会被跳过并给出说明。
     /// </summary>
     public static (List<PluginGroup> Created, List<ImportOutcome> Outcomes) ImportFromCollections(
         Configuration config,
-        GroupType type,
         IEnumerable<ImportSource> sources,
         IReadOnlySet<string>? installedInternalNames = null)
     {
         var created = new List<PluginGroup>();
         var outcomes = new List<ImportOutcome>();
-        var kindText = type == GroupType.Persistent ? "常驻集合" : "情景模式";
+        const string kindText = "情景模式";
 
         foreach (var source in sources)
         {
@@ -458,7 +425,7 @@ public static class GroupPlanner
             {
                 Id = Guid.NewGuid().ToString("N"),
                 Name = finalName,
-                Type = type,
+                Type = GroupType.Exclusive,
                 Enabled = false,
                 Plugins = members,
             };
@@ -506,38 +473,17 @@ public static class GroupPlanner
         config.Groups.FirstOrDefault(g => g.Id == groupId)
         ?? throw new InvalidOperationException("找不到指定的集合（可能已被删除）");
 
-    private static HashSet<string> CollectEnabledPersistentPlugins(Configuration config)
-    {
-        var result = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var group in config.Groups)
-        {
-            if (group.Type == GroupType.Persistent && group.Enabled)
-                result.UnionWith(group.Plugins);
-        }
-
-        return result;
-    }
-
-    /// <summary>该集合当前是否处于“持有成员开启”的状态。</summary>
+    /// <summary>该集合当前是否处于“持有成员开启”的状态（仅情景模式：当前激活的那个）。</summary>
     private static bool IsHoldingOn(PluginGroup group, Configuration config) =>
-        group.Type == GroupType.Persistent
-            ? group.Enabled
-            : config.ActiveExclusiveId == group.Id;
+        group.Type == GroupType.Exclusive && config.ActiveExclusiveId == group.Id;
 
-    private static bool IsWantedByOtherGroup(Configuration config, string internalName, string exceptGroupId)
+    private static bool IsWantedByOtherSource(Configuration config, string internalName, string exceptGroupId)
     {
-        foreach (var group in config.Groups)
-        {
-            if (group.Id == exceptGroupId || !IsInGroup(group, internalName))
-                continue;
+        if (IsPersistent(config, internalName))
+            return true;
 
-            if (group.Type == GroupType.Persistent && group.Enabled)
-                return true;
-            if (group.Type == GroupType.Exclusive && group.Id == config.ActiveExclusiveId)
-                return true;
-        }
-
-        return false;
+        var active = GetActiveExclusive(config);
+        return active != null && active.Id != exceptGroupId && IsInGroup(active, internalName);
     }
 }
 

@@ -9,7 +9,7 @@ using PluginManager.Runtime;
 
 namespace PluginManager.UI;
 
-/// <summary>卫月插件管理器主窗口：快捷操作 / 插件列表 / 常驻集合 / 情景模式（互斥集合）。</summary>
+/// <summary>卫月插件管理器主窗口：快捷操作 / 插件列表 / 情景模式（互斥集合）；常驻与收藏夹是快捷操作页上的全局唯一列表。</summary>
 internal sealed class MainWindow : Window
 {
     private const float GroupRowHeight = 34f;
@@ -30,8 +30,8 @@ internal sealed class MainWindow : Window
     private const float MemberIconSize = 20f;
     private const string FavoriteDragPayloadType = "PM_FAVORITE";
 
-    // 首页常驻集合条目：与收藏夹条目同款底板与图形开关，但无图标、名称栏更窄（6 个汉字宽）
-    private const int PersistentNameMaxCharacters = 6;
+    // 首页常驻条目管理模式下右侧删除图标按钮的尺寸
+    private const float PersistentChipDeleteSize = 16f;
 
     private static readonly Vector4 Accent = new(0.55f, 0.75f, 1.00f, 1f);
     private static readonly Vector4 Green = new(0.45f, 0.85f, 0.55f, 1f);
@@ -59,10 +59,9 @@ internal sealed class MainWindow : Window
     private readonly string[] _filterLabels = { "全部", "运行中", "已关闭", "失败 / 不兼容", "已分组", "未分组" };
     private long _lastScanAt;
 
-    // ---- 集合页 ----
-    private string? _selectedPersistentId;
+    // ---- 情景模式页 ----
     private string? _selectedExclusiveId;
-    private GroupType? _creatingType;
+    private bool _creatingExclusive;
     private string _newGroupName = string.Empty;
     private string? _newGroupError;
     private bool _focusNewGroupInput;
@@ -77,12 +76,14 @@ internal sealed class MainWindow : Window
     private bool _favoriteManageMode;
     private int _dragFavoriteIndex = -1;
 
+    // ---- 常驻管理（开启后显示移除按钮，可把插件移出常驻） ----
+    private bool _persistentManageMode;
+
     // ---- 窗口最小尺寸（首次绘制时按 3 列收藏夹宽度动态计算） ----
     private bool _minWindowApplied;
 
     // ---- 从原生合集导入弹窗 ----
     private bool _openImportModal;
-    private GroupType _importKind = GroupType.Persistent;
     private List<ImportSource> _nativeCollections = new();
     private List<bool> _importChecked = new();
     private string? _importError;
@@ -107,7 +108,7 @@ internal sealed class MainWindow : Window
     {
         _controller.Refresh();
         _lastScanAt = Environment.TickCount64;
-        _creatingType = null;
+        _creatingExclusive = false;
         _newGroupError = null;
         _pendingDeleteGroupId = null;
         ResetRenameState();
@@ -222,15 +223,9 @@ internal sealed class MainWindow : Window
             ImGui.EndTabItem();
         }
 
-        if (ImGui.BeginTabItem("常驻集合"))
-        {
-            DrawGroupTab(GroupType.Persistent);
-            ImGui.EndTabItem();
-        }
-
         if (ImGui.BeginTabItem("情景模式"))
         {
-            DrawGroupTab(GroupType.Exclusive);
+            DrawGroupTab();
             ImGui.EndTabItem();
         }
 
@@ -257,9 +252,9 @@ internal sealed class MainWindow : Window
             return;
         }
 
-        var kindText = group.Type == GroupType.Persistent ? "常驻集合" : "情景模式";
+        const string kindText = "情景模式";
         ImGui.TextColored(Red, $"确定删除{kindText}「{group.Name}」吗？");
-        ImGui.TextWrapped("删除后不可恢复。若该集合正处于开启/激活状态，其成员插件会按规则关闭（仍被其他已启用集合持有的除外）。");
+        ImGui.TextWrapped("删除后不可恢复。若该情景正处于激活状态，其成员插件会按规则关闭（常驻插件不受影响）。");
         ImGui.Spacing();
 
         if (ImGui.Button("删除##pmDeleteYes", new Vector2(110f, 0f)))
@@ -267,8 +262,6 @@ internal sealed class MainWindow : Window
             var groupId = group.Id;
             var groupName = group.Name;
             ExecuteGroupOp($"删除{kindText}「{groupName}」", () => GroupPlanner.DeleteGroup(_config, groupId));
-            if (_selectedPersistentId == groupId)
-                _selectedPersistentId = null;
             if (_selectedExclusiveId == groupId)
                 _selectedExclusiveId = null;
             ResetRenameState();
@@ -291,7 +284,6 @@ internal sealed class MainWindow : Window
     {
         var busy = _controller.IsBusy;
         var exclusiveGroups = _config.Groups.Where(g => g.Type == GroupType.Exclusive).ToList();
-        var persistentGroups = _config.Groups.Where(g => g.Type == GroupType.Persistent).ToList();
         var active = GroupPlanner.GetActiveExclusive(_config);
 
         // ---- 情景模式 ----
@@ -353,40 +345,50 @@ internal sealed class MainWindow : Window
             ImGui.EndDisabled();
 
             ImGui.Spacing();
-            ImGui.TextWrapped("点击情景即切换：开启该情景的成员，关闭其他互斥集合独有的插件；切换前后都有的插件不动；已开启常驻集合中的插件不会被关闭。");
+            ImGui.TextWrapped("点击情景即切换：开启该情景的成员，关闭其他互斥集合独有的插件；切换前后都有的插件不动；常驻插件不会被关闭。");
         }
 
-        // ---- 常驻集合 ----
+        // ---- 常驻（全局唯一列表：始终开启、优先级最高；没有开关，标题旁图形管理按钮进入管理后可移除） ----
         ImGui.Spacing();
-        ImGui.TextColored(Accent, "常驻集合");
-        ImGui.SameLine(0f, 10f);
-        ImGui.TextDisabled($"{persistentGroups.Count} 个");
-        ImGui.Separator();
-
-        if (persistentGroups.Count == 0)
+        var persistentEntries = CollectPersistentEntries();
+        ImGui.TextColored(Gold, "常驻");
+        if (persistentEntries.Count > 0)
         {
-            ImGui.TextDisabled("还没有常驻集合。到「常驻集合」页新建并把插件加入后，这里可以一键开启/关闭整个集合。");
+            ImGui.SameLine(0f, 6f);
+            if (DrawPersistentManageIconButton(_persistentManageMode))
+                _persistentManageMode = !_persistentManageMode;
         }
         else
         {
-            // 与收藏夹条目同款风格：圆角底板 + 名称 + 图形化开关（不用文字写“已开启”），但无图标、宽度更窄（名称栏 6 个汉字宽）。
-            // 点击开关即开启/关闭整个常驻集合。
+            _persistentManageMode = false;
+        }
+
+        ImGui.Separator();
+
+        if (persistentEntries.Count == 0)
+        {
+            ImGui.TextDisabled("还没有常驻插件。在「插件列表」点插件行的「合集管理」，勾选「设为常驻」后这里会显示（始终开启、优先级最高）。");
+        }
+        else
+        {
+            if (_persistentManageMode)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Text, Dim);
+                ImGui.TextWrapped("点击条目右侧的红色叉号即可把插件移出常驻（移出后不再强制保持开启）；再次点击标题旁的垃圾桶图标结束管理。");
+                ImGui.PopStyleColor();
+            }
+
             var persistentLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
             var hasPersistentPrev = false;
-            var chipWidth = PersistentChipWidth();
-            foreach (var g in persistentGroups)
+            var chipWidth = PersistentChipWidth(_persistentManageMode);
+            foreach (var entry in persistentEntries)
             {
                 if (hasPersistentPrev && ImGui.GetItemRectMax().X + QuickButtonSpacing + chipWidth <= persistentLineRight)
                     ImGui.SameLine(0f, QuickButtonSpacing);
 
-                DrawPersistentChip(g, busy);
+                DrawPersistentChip(entry, busy, _persistentManageMode);
                 hasPersistentPrev = true;
             }
-
-            ImGui.Spacing();
-            ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-            ImGui.TextWrapped("点击开关即开启/关闭整个常驻集合：常驻集合开启期间其中插件一直保持开启；多个集合同持有一个插件时，需要全部关闭该插件才会关闭。");
-            ImGui.PopStyleColor();
         }
 
         // ---- 收藏夹（全局唯一的特殊合集；放在首页最下面；没有已安装的收藏插件时整段不显示） ----
@@ -439,15 +441,19 @@ internal sealed class MainWindow : Window
     private static float FavoriteChipWidth() =>
         FavoriteChipPadding * 2f + FavoriteIconSize + 6f + FavoriteNameMaxWidth() + 10f + FavoriteSwitchWidth;
 
-    /// <summary>常驻集合条目名称栏固定宽度 = 6 个汉字宽（按当前字体实际像素计算，字体缩放时同步变化）。</summary>
-    private static float PersistentNameMaxWidth() => ImGui.CalcTextSize("汉").X * PersistentNameMaxCharacters;
-
-    /// <summary>常驻集合条目固定宽度（比收藏夹条目窄，无图标）：内边距 + 6 个汉字宽的名称栏 + 间距 + 图形开关 + 内边距。</summary>
-    private static float PersistentChipWidth() =>
-        FavoriteChipPadding * 2f + PersistentNameMaxWidth() + 10f + FavoriteSwitchWidth;
+    /// <summary>常驻条目名称栏固定宽度 = 8 个汉字宽（与收藏夹条目同款，按当前字体实际像素计算）。</summary>
+    private static float PersistentNameMaxWidth() => FavoriteNameMaxWidth();
 
     /// <summary>
-    /// 首页条目的显示名（收藏夹 / 常驻集合共用）：能放下就完整显示；放不下时，英文名改用首字母缩写
+    /// 常驻条目固定宽度：与收藏夹条目同款，但始终开启所以没有开关——内边距 + 图标 + 间距 + 8 个汉字宽名称栏 + 内边距；
+    /// 管理模式再加删除叉号的位置。
+    /// </summary>
+    private static float PersistentChipWidth(bool manageMode) =>
+        FavoriteChipPadding * 2f + FavoriteIconSize + 6f + PersistentNameMaxWidth()
+        + (manageMode ? 6f + PersistentChipDeleteSize : 0f);
+
+    /// <summary>
+    /// 首页条目的显示名（收藏夹 / 常驻共用）：能放下就完整显示；放不下时，英文名改用首字母缩写
     /// （缩写仍放不下再省略截断），中文等非英文名直接省略截断。悬停条目可看完整名称。
     /// </summary>
     private static string ChipDisplayName(string name, float maxWidth)
@@ -464,6 +470,20 @@ internal sealed class MainWindow : Window
     private static string FavoriteDisplayName(string name) => ChipDisplayName(name, FavoriteNameMaxWidth());
 
     private static string PersistentDisplayName(string name) => ChipDisplayName(name, PersistentNameMaxWidth());
+
+    /// <summary>按配置顺序收集「已安装且非自身」的常驻插件（未安装的常驻项不显示）。</summary>
+    private List<PluginEntry> CollectPersistentEntries()
+    {
+        var list = new List<PluginEntry>();
+        foreach (var name in _config.PersistentPlugins)
+        {
+            var entry = FindEntry(name);
+            if (entry != null && !entry.IsSelf)
+                list.Add(entry);
+        }
+
+        return list;
+    }
 
     /// <summary>按配置顺序收集「已安装且非自身」的收藏插件（未安装的收藏项不显示，也不参与排序下标）。</summary>
     private List<PluginEntry> CollectFavoriteEntries()
@@ -492,7 +512,7 @@ internal sealed class MainWindow : Window
 
     /// <summary>
     /// 首页收藏夹条目：图标 + 名称 + 图形化开关（用胶囊滑块的颜色与圆钮位置表示开关，不用文字）。
-    /// 普通模式：点击滑块单独开关该插件——被已开启常驻集合/当前情景持有时锁定为开（压暗不可点，悬停提示持有者），
+    /// 普通模式：点击滑块单独开关该插件——被常驻/当前情景持有时锁定为开（压暗不可点，悬停提示持有者），
     /// 处于关闭状态时可直接开启，未被锁定时可自由开关。
     /// 管理（拖动排序）模式：整块条目作为拖放源与拖放目标，按住拖到另一条目上即可调整收藏顺序（立即保存）；此时开关仅作图形展示。
     /// </summary>
@@ -608,53 +628,85 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 首页常驻集合条目：与收藏夹条目同款圆角底板 + 名称 + 图形化开关（不用文字写“已开启”），
-    /// 但没有插件图标、宽度更窄（名称栏 6 个汉字宽）。点击开关即开启/关闭整个常驻集合。
+    /// 首页常驻条目：与收藏夹条目同款圆角底板 + 22px 图标 + 名称（始终开启状态：蓝色底板），
+    /// 但常驻即始终开启，所以没有开关、宽度更窄（不显示文字，也不可切换开关）。
+    /// 普通模式只展示；管理模式下条目右侧出现红色圆形叉号按钮，点击把该插件移出常驻（不再强制保持开启）。
     /// </summary>
-    private void DrawPersistentChip(PluginGroup g, bool busy)
+    private void DrawPersistentChip(PluginEntry p, bool busy, bool manageMode)
     {
-        var isOn = g.Enabled;
-        var nameText = PersistentDisplayName(g.Name);
-        var width = PersistentChipWidth();
+        var nameText = PersistentDisplayName(p.Name);
+        var width = PersistentChipWidth(manageMode);
         const float height = FavoriteChipHeight;
         var size = new Vector2(width, height);
         var p0 = ImGui.GetCursorScreenPos();
         var drawList = ImGui.GetWindowDrawList();
 
-        // 圆角底板：开启时偏主题蓝，关闭时近透明浅色（与收藏夹条目一致）。
-        var bg = isOn ? new Vector4(0.20f, 0.31f, 0.48f, 0.95f) : new Vector4(1f, 1f, 1f, 0.06f);
-        drawList.AddRectFilled(p0, p0 + size, ImGui.GetColorU32(bg), 6f);
+        // 与收藏夹「开启」状态同款底板：常驻即始终开启。
+        drawList.AddRectFilled(p0, p0 + size, ImGui.GetColorU32(new Vector4(0.20f, 0.31f, 0.48f, 0.95f)), 6f);
         drawList.AddRect(p0, p0 + size, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 6f);
 
-        // 名称（无图标，从左侧内边距开始）
-        var namePos = p0 + new Vector2(FavoriteChipPadding, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
-        drawList.AddText(namePos, ImGui.GetColorU32(isOn ? new Vector4(0.96f, 0.97f, 1f, 1f) : new Vector4(0.74f, 0.78f, 0.86f, 1f)), nameText);
-
-        // 收藏夹同款图形化开关：唯一可点击区域（状态完全用颜色与圆钮位置表达）。
-        var switchPos = p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth, MathF.Round((height - FavoriteSwitchHeight) * 0.5f));
-        ImGui.SetCursorScreenPos(switchPos);
-        var clicked = DrawToggleSwitch($"##pmPersistentToggle_{g.Id}", isOn, !busy, out var hovered, FavoriteSwitchWidth, FavoriteSwitchHeight);
-        if (hovered)
-            ImGui.SetTooltip(busy
-                ? "正在执行其他操作，请稍候"
-                : isOn
-                    ? $"点击关闭常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）"
-                    : $"点击开启常驻集合「{g.Name}」（{g.Plugins.Count} 个插件）");
-        if (clicked)
+        // 图标（与收藏夹条目同款 22px）
+        var iconMin = p0 + new Vector2(FavoriteChipPadding, MathF.Round((height - FavoriteIconSize) * 0.5f));
+        var texture = _controller.GetIcon(p) ?? _controller.DefaultIcon;
+        if (texture != null)
         {
-            if (isOn)
-                ExecuteGroupOp($"关闭常驻集合「{g.Name}」", () => GroupPlanner.DisablePersistent(_config, g.Id));
-            else
-                ExecuteGroupOp($"开启常驻集合「{g.Name}」", () => GroupPlanner.EnablePersistent(_config, g.Id));
+            drawList.AddImageRounded(texture.Handle, iconMin, iconMin + new Vector2(FavoriteIconSize, FavoriteIconSize),
+                Vector2.Zero, Vector2.One, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 1f)), 4f);
+        }
+        else
+        {
+            drawList.AddRectFilled(iconMin, iconMin + new Vector2(FavoriteIconSize, FavoriteIconSize),
+                ImGui.GetColorU32(new Vector4(0.20f, 0.24f, 0.32f, 1f)), 4f);
+            var initial = string.IsNullOrWhiteSpace(p.Name) ? "?" : p.Name.Substring(0, 1).ToUpperInvariant();
+            var initialSize = ImGui.CalcTextSize(initial);
+            drawList.AddText(iconMin + new Vector2(MathF.Round((FavoriteIconSize - initialSize.X) * 0.5f), MathF.Round((FavoriteIconSize - initialSize.Y) * 0.5f)),
+                ImGui.GetColorU32(new Vector4(0.85f, 0.90f, 1f, 1f)), initial);
         }
 
-        // 名称被缩写或截断时，悬停名称区域显示完整名称（开关区域的提示由开关自己给出）。
-        if (nameText != g.Name && ImGui.IsMouseHoveringRect(p0, p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth - 2f, height)))
-            ImGui.SetTooltip(g.Name);
+        // 名称
+        var namePos = p0 + new Vector2(FavoriteChipPadding + FavoriteIconSize + 6f, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
+        drawList.AddText(namePos, ImGui.GetColorU32(new Vector4(0.96f, 0.97f, 1f, 1f)), nameText);
 
-        // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响开关点击。
+        if (manageMode)
+        {
+            // 管理模式：右侧红色圆形叉号（唯一可点击区域），点击把该插件移出常驻。
+            var delPos = p0 + new Vector2(width - FavoriteChipPadding - PersistentChipDeleteSize, MathF.Round((height - PersistentChipDeleteSize) * 0.5f));
+            ImGui.SetCursorScreenPos(delPos);
+            var clicked = DrawPersistentDeleteButton($"##pmPersistentDelete_{p.InternalName}", PersistentChipDeleteSize, out var delHovered);
+            if (delHovered)
+                ImGui.SetTooltip(busy ? "正在执行其他操作，请稍候" : $"移出常驻「{p.Name}」");
+            if (clicked && !busy)
+                ExecuteGroupOp($"移除常驻「{p.Name}」", () => GroupPlanner.RemovePersistent(_config, p.InternalName));
+        }
+
+        // 名称被缩写或截断时，悬停名称区域显示完整名称（删除按钮区域的提示由按钮自己给出）。
+        var nameAreaRight = width - FavoriteChipPadding - (manageMode ? PersistentChipDeleteSize + 4f : 0f);
+        if (nameText != p.Name && ImGui.IsMouseHoveringRect(p0, p0 + new Vector2(nameAreaRight, height)))
+            ImGui.SetTooltip(p.Name);
+
+        // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响删除点击。
         ImGui.SetCursorScreenPos(p0);
         ImGui.Dummy(size);
+    }
+
+    /// <summary>常驻条目管理模式下的红色圆形叉号删除按钮（自绘，不依赖字体字形）。</summary>
+    private static bool DrawPersistentDeleteButton(string id, float size, out bool hovered)
+    {
+        var min = ImGui.GetCursorScreenPos();
+        ImGui.InvisibleButton(id, new Vector2(size, size));
+        hovered = ImGui.IsItemHovered();
+        var clicked = ImGui.IsItemClicked();
+
+        var drawList = ImGui.GetWindowDrawList();
+        var center = min + new Vector2(size * 0.5f, size * 0.5f);
+        var radius = size * 0.5f - 0.5f;
+        var bg = hovered ? new Vector4(0.95f, 0.42f, 0.40f, 1f) : new Vector4(0.78f, 0.30f, 0.30f, 0.95f);
+        drawList.AddCircleFilled(center, radius, ImGui.GetColorU32(bg), 16);
+        var crossColor = ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.95f));
+        var arm = radius * 0.42f;
+        drawList.AddLine(center + new Vector2(-arm, -arm), center + new Vector2(arm, arm), crossColor, 1.6f);
+        drawList.AddLine(center + new Vector2(-arm, arm), center + new Vector2(arm, -arm), crossColor, 1.6f);
+        return clicked;
     }
 
     // ==================== 插件列表页 ====================
@@ -903,7 +955,7 @@ internal sealed class MainWindow : Window
         if (p.IsSelf)
             return "不能在此关闭管理器自身";
         if (locked)
-            return "由" + string.Join("、", holders) + "保持开启，无法单独关闭；请先关闭集合或把插件移出成员";
+            return "由" + string.Join("、", holders) + "保持开启，无法单独关闭；常驻插件需先移除常驻，情景插件请关闭情景或移出成员";
         if (p.IsBusyState)
             return "插件正在加载或卸载，请稍候";
         if (busy)
@@ -987,8 +1039,8 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 「状态」列：运行状态 + 所属集合标签合并展示。开启/关闭/运行中这些开关本身已表达的状态不再用文字重复；
-    /// 仅显示异常/过渡状态（未运行、加载中、加载失败、API 过时等）以及所属集合；被集合锁定时第二行提示「由集合保持」。
+    /// 「状态」列：运行状态 + 所属归属标签合并展示。开启/关闭/运行中这些开关本身已表达的状态不再用文字重复；
+    /// 仅显示异常/过渡状态（未运行、加载中、加载失败、API 过时等）以及常驻/情景标签；被规则锁定时第二行提示「已锁定保持开启」。
     /// </summary>
     private void DrawPluginStateCell(PluginEntry p, bool locked)
     {
@@ -1002,20 +1054,27 @@ internal sealed class MainWindow : Window
             drew = true;
         }
 
+        if (GroupPlanner.IsPersistent(_config, p.InternalName))
+        {
+            if (drew)
+                ImGui.SameLine(0f, 10f);
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Gold, "常驻");
+            drew = true;
+        }
+
         foreach (var g in _config.Groups)
         {
-            if (!g.Plugins.Contains(p.InternalName, StringComparer.Ordinal))
+            if (g.Type != GroupType.Exclusive || !g.Plugins.Contains(p.InternalName, StringComparer.Ordinal))
                 continue;
 
-            var exclusive = g.Type == GroupType.Exclusive;
-            var on = exclusive ? _config.ActiveExclusiveId == g.Id : g.Enabled;
-            var color = on ? (exclusive ? Teal : Gold) : Dim;
-            var text = (exclusive ? "情景·" : "常驻·") + g.Name;
+            var on = _config.ActiveExclusiveId == g.Id;
+            var color = on ? Teal : Dim;
 
             if (drew)
                 ImGui.SameLine(0f, 10f);
             ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(color, text);
+            ImGui.TextColored(color, "情景·" + g.Name);
             drew = true;
         }
 
@@ -1026,7 +1085,7 @@ internal sealed class MainWindow : Window
         }
 
         if (locked)
-            ImGui.TextColored(Dim, "由集合保持");
+            ImGui.TextColored(Dim, "已锁定保持开启");
     }
 
     private void DrawGroupManageButton(PluginEntry p, bool busy)
@@ -1039,31 +1098,42 @@ internal sealed class MainWindow : Window
         ImGui.EndDisabled();
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("管理该插件属于哪些常驻集合 / 情景模式");
+            ImGui.SetTooltip("管理该插件：是否常驻、属于哪些情景模式、是否加入收藏夹");
 
         if (!ImGui.BeginPopup(popupId))
             return;
 
         ImGui.TextColored(Accent, FitText(p.Name, 300f));
-        ImGui.TextDisabled("勾选即加入对应合集，取消即移出");
+        ImGui.TextDisabled("勾选即加入、取消即移出；常驻与收藏夹全局唯一");
         ImGui.Separator();
 
-        if (_config.Groups.Count == 0)
-        {
-            ImGui.TextDisabled("还没有常驻集合 / 情景模式。");
-            ImGui.TextDisabled("可在「常驻集合」或「情景模式」页新建。");
-        }
-        else
-        {
-            DrawMembershipSection(p, busy, GroupType.Persistent, "常驻集合");
-            ImGui.Separator();
-            DrawMembershipSection(p, busy, GroupType.Exclusive, "情景模式");
-        }
-
+        DrawPersistentSection(p, busy);
+        ImGui.Separator();
+        DrawMembershipSection(p, busy);
         ImGui.Separator();
         DrawFavoriteSection(p, busy);
 
         ImGui.EndPopup();
+    }
+
+    /// <summary>合集管理弹窗里的「常驻」区：全局唯一、始终开启、优先级最高；勾选立即开启该插件，取消即移出常驻。</summary>
+    private void DrawPersistentSection(PluginEntry p, bool busy)
+    {
+        ImGui.TextColored(Gold, "常驻");
+        var isPersistent = GroupPlanner.IsPersistent(_config, p.InternalName);
+
+        ImGui.BeginDisabled(busy);
+        if (ImGui.Checkbox($"设为常驻##pmPersistent_{p.InternalName}", ref isPersistent))
+        {
+            if (isPersistent)
+                ExecuteGroupOp($"把「{p.Name}」设为常驻", () => GroupPlanner.AddPersistent(_config, p.InternalName));
+            else
+                ExecuteGroupOp($"移除常驻「{p.Name}」", () => GroupPlanner.RemovePersistent(_config, p.InternalName));
+        }
+        ImGui.EndDisabled();
+
+        ImGui.SameLine(0f, 10f);
+        ImGui.TextDisabled("始终开启、优先级最高（移除常驻才会解除）");
     }
 
     /// <summary>合集管理弹窗里的「收藏夹」区：全局唯一、只是归属标记，不影响集合规则与运行状态。</summary>
@@ -1087,14 +1157,15 @@ internal sealed class MainWindow : Window
         ImGui.TextDisabled("显示在快捷操作页，可随时开关");
     }
 
-    private void DrawMembershipSection(PluginEntry p, bool busy, GroupType kind, string title)
+    /// <summary>合集管理弹窗里的「情景模式」区：勾选加入/取消移出当前插件。</summary>
+    private void DrawMembershipSection(PluginEntry p, bool busy)
     {
-        var groups = _config.Groups.Where(g => g.Type == kind).ToList();
-        ImGui.TextColored(kind == GroupType.Persistent ? Gold : Teal, title);
+        var groups = _config.Groups.Where(g => g.Type == GroupType.Exclusive).ToList();
+        ImGui.TextColored(Teal, "情景模式");
 
         if (groups.Count == 0)
         {
-            ImGui.TextDisabled(kind == GroupType.Persistent ? "（还没有常驻集合）" : "（还没有情景模式）");
+            ImGui.TextDisabled("（还没有情景模式，可在「情景模式」页新建）");
             return;
         }
 
@@ -1105,83 +1176,64 @@ internal sealed class MainWindow : Window
             if (ImGui.Checkbox($"{g.Name}##pmMemberToggle_{p.InternalName}_{g.Id}", ref member))
             {
                 if (member)
-                {
-                    ExecuteGroupOp($"把「{p.Name}」加入集合「{g.Name}」", () => GroupPlanner.AddToGroup(_config, g.Id, p.InternalName));
-                }
+                    ExecuteGroupOp($"把「{p.Name}」加入情景模式「{g.Name}」", () => GroupPlanner.AddToGroup(_config, g.Id, p.InternalName));
                 else
-                {
-                    ExecuteGroupOp($"从集合「{g.Name}」移出「{p.Name}」", () => GroupPlanner.RemoveFromGroup(_config, g.Id, p.InternalName));
-                }
+                    ExecuteGroupOp($"从情景模式「{g.Name}」移出「{p.Name}」", () => GroupPlanner.RemoveFromGroup(_config, g.Id, p.InternalName));
             }
 
             ImGui.SameLine(0f, 10f);
-            var isOn = kind == GroupType.Persistent ? g.Enabled : _config.ActiveExclusiveId == g.Id;
-            var stateText = kind == GroupType.Persistent
-                ? (isOn ? "已开启" : "已关闭")
-                : (isOn ? "当前情景" : "未激活");
-            ImGui.TextColored(isOn ? (kind == GroupType.Persistent ? Gold : Teal) : Dim, stateText);
+            var isOn = _config.ActiveExclusiveId == g.Id;
+            ImGui.TextColored(isOn ? Teal : Dim, isOn ? "当前情景" : "未激活");
         }
         ImGui.EndDisabled();
     }
 
-    // ==================== 集合页（常驻 / 互斥共用） ====================
+    // ==================== 情景模式页 ====================
 
-    private void DrawGroupTab(GroupType kind)
+    private void DrawGroupTab()
     {
-        var exclusive = kind == GroupType.Exclusive;
-
-        if (!exclusive)
-        {
-            ImGui.TextDisabled("常驻集合开启后，其中插件一直保持开启；多个集合同持有一个插件时，要关闭全部相关集合该插件才会关闭。");
-            ImGui.Spacing();
-        }
-
-        DrawGroupToolbar(kind);
-        if (_creatingType == kind)
-            DrawCreateGroupForm(kind);
+        DrawGroupToolbar();
+        if (_creatingExclusive)
+            DrawCreateGroupForm();
 
         ImGui.Separator();
 
-        var groups = _config.Groups.Where(g => g.Type == kind).ToList();
-        var selectedId = exclusive ? _selectedExclusiveId : _selectedPersistentId;
+        var groups = _config.Groups.Where(g => g.Type == GroupType.Exclusive).ToList();
+        var selectedId = _selectedExclusiveId;
         if (selectedId == null || groups.All(g => g.Id != selectedId))
             selectedId = groups.Count > 0 ? groups[0].Id : null;
-        if (exclusive)
-            _selectedExclusiveId = selectedId;
-        else
-            _selectedPersistentId = selectedId;
+        _selectedExclusiveId = selectedId;
 
         var avail = ImGui.GetContentRegionAvail();
         var bodyHeight = Math.Max(160f, avail.Y - 2f);
         // 列表宽度按最长的集合名称自适应，保证名称完整显示（名称/插件数/操作三栏都不截断）。
         var listWidth = ComputeGroupListWidth(groups, avail.X);
 
-        ImGui.BeginChild(exclusive ? "##pmExclusiveList" : "##pmPersistentList", new Vector2(listWidth, bodyHeight), true);
-        DrawGroupList(groups, selectedId, kind);
+        ImGui.BeginChild("##pmExclusiveList", new Vector2(listWidth, bodyHeight), true);
+        DrawGroupList(groups, selectedId);
         ImGui.EndChild();
 
         ImGui.SameLine();
 
-        ImGui.BeginChild(exclusive ? "##pmExclusiveDetail" : "##pmPersistentDetail", new Vector2(0f, bodyHeight), true);
+        ImGui.BeginChild("##pmExclusiveDetail", new Vector2(0f, bodyHeight), true);
         var selected = selectedId == null ? null : groups.FirstOrDefault(g => g.Id == selectedId);
         if (selected == null)
-            DrawEmptyDetail(kind);
+            DrawEmptyDetail();
         else
             DrawGroupDetail(selected);
         ImGui.EndChild();
     }
 
-    /// <summary>集合页顶部工具条：新建 / 重新应用 / 从插件合集导入；情景模式页在按钮行下方单独一行显示当前情景。</summary>
-    private void DrawGroupToolbar(GroupType kind)
+    /// <summary>情景模式页顶部工具条：新建 / 重新应用 / 从插件合集导入；按钮行下方单独一行显示当前情景。</summary>
+    private void DrawGroupToolbar()
     {
-        var exclusive = kind == GroupType.Exclusive;
         var busy = _controller.IsBusy;
-        var active = exclusive ? GroupPlanner.GetActiveExclusive(_config) : null;
+        var active = GroupPlanner.GetActiveExclusive(_config);
 
         ImGui.BeginDisabled(busy);
 
-        var newLabel = exclusive ? "+ 新建情景模式##pmNewExclusive" : "+ 新建常驻集合##pmNewPersistent";
-        if (_creatingType == kind)
+        const string newLabel = "+ 新建情景模式##pmNewExclusive";
+        if (_creatingExclusive)
         {
             // 正在新建时，入口按钮保持高亮，表单显示在工具条下方。
             PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
@@ -1190,7 +1242,7 @@ internal sealed class MainWindow : Window
         }
         else if (ImGui.Button(newLabel, new Vector2(142f, 0f)))
         {
-            _creatingType = kind;
+            _creatingExclusive = true;
             _newGroupName = string.Empty;
             _newGroupError = null;
             _focusNewGroupInput = true;
@@ -1201,34 +1253,29 @@ internal sealed class MainWindow : Window
         if (ImGui.Button("重新应用分组规则##pmReapply", new Vector2(148f, 0f)))
             ExecuteGroupOp("重新应用分组规则", () => GroupPlanner.Reapply(_config));
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("按当前集合状态重新同步所有已分组插件的开关；未分组插件不受影响。");
+            ImGui.SetTooltip("按当前常驻列表与当前情景重新同步受管插件的开关（常驻始终开启）；未受管插件不受影响。");
 
         ImGui.SameLine(0f, 8f);
         if (ImGui.Button("从插件合集导入##pmImportOpen", new Vector2(138f, 0f)))
-            OpenImportDialog(kind);
+            OpenImportDialog();
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("从卫月原生「合集」导入为本页的集合类型；只取其中已启用且已安装的插件，新集合默认不开启");
+            ImGui.SetTooltip("从卫月原生「合集」导入为情景模式；只取其中已启用且已安装的插件，新情景默认不激活");
 
         ImGui.EndDisabled();
 
-        if (exclusive)
-        {
-            // 「当前情景：名称」单独占一行（位于工具条按钮行下方，不再挤在同一行右侧），名称完整显示。
-            ImGui.Spacing();
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextDisabled("当前情景：");
-            ImGui.SameLine(0f, 2f);
-            ImGui.TextColored(active == null ? Gray : Teal, active?.Name ?? "无");
-        }
+        // 「当前情景：名称」单独占一行（位于工具条按钮行下方，不再挤在同一行右侧），名称完整显示。
+        ImGui.Spacing();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled("当前情景：");
+        ImGui.SameLine(0f, 2f);
+        ImGui.TextColored(active == null ? Gray : Teal, active?.Name ?? "无");
     }
 
-    /// <summary>新建集合表单（显示在工具条下方、列表之外）。</summary>
-    private void DrawCreateGroupForm(GroupType kind)
+    /// <summary>新建情景模式表单（显示在工具条下方、列表之外）。</summary>
+    private void DrawCreateGroupForm()
     {
-        var exclusive = kind == GroupType.Exclusive;
-
         ImGui.AlignTextToFramePadding();
-        ImGui.TextColored(Accent, exclusive ? "新建情景模式" : "新建常驻集合");
+        ImGui.TextColored(Accent, "新建情景模式");
         ImGui.SameLine(0f, 8f);
         ImGui.SetNextItemWidth(220f);
         if (_focusNewGroupInput)
@@ -1249,13 +1296,10 @@ internal sealed class MainWindow : Window
             }
             else
             {
-                var created = GroupPlanner.CreateGroup(_config, _newGroupName, kind);
+                var created = GroupPlanner.CreateGroup(_config, _newGroupName, GroupType.Exclusive);
                 _config.Save();
-                if (exclusive)
-                    _selectedExclusiveId = created.Id;
-                else
-                    _selectedPersistentId = created.Id;
-                _creatingType = null;
+                _selectedExclusiveId = created.Id;
+                _creatingExclusive = false;
                 _newGroupName = string.Empty;
                 _newGroupError = null;
                 ResetRenameState();
@@ -1265,7 +1309,7 @@ internal sealed class MainWindow : Window
         ImGui.SameLine(0f, 6f);
         if (ImGui.Button("取消##pmCancelCreate", new Vector2(64f, 0f)))
         {
-            _creatingType = null;
+            _creatingExclusive = false;
             _newGroupName = string.Empty;
             _newGroupError = null;
         }
@@ -1304,13 +1348,12 @@ internal sealed class MainWindow : Window
         return Math.Clamp(content + chrome, 280f, maxWidth);
     }
 
-    private void DrawGroupList(List<PluginGroup> groups, string? selectedId, GroupType kind)
+    private void DrawGroupList(List<PluginGroup> groups, string? selectedId)
     {
-        var exclusive = kind == GroupType.Exclusive;
-        var active = exclusive ? GroupPlanner.GetActiveExclusive(_config) : null;
+        var active = GroupPlanner.GetActiveExclusive(_config);
         var busy = _controller.IsBusy;
 
-        ImGui.TextColored(Accent, exclusive ? "情景列表" : "常驻列表");
+        ImGui.TextColored(Accent, "情景列表");
         ImGui.SameLine(0f, 8f);
         ImGui.TextDisabled($"{groups.Count} 个");
         ImGui.Separator();
@@ -1333,7 +1376,7 @@ internal sealed class MainWindow : Window
 
         if (groups.Count == 0)
         {
-            ImGui.TextDisabled(exclusive ? "还没有情景模式。" : "还没有常驻集合。");
+            ImGui.TextDisabled("还没有情景模式。");
             return;
         }
 
@@ -1343,15 +1386,12 @@ internal sealed class MainWindow : Window
         foreach (var g in groups)
         {
             var isSelected = g.Id == selectedId;
-            var isOn = exclusive ? active != null && active.Id == g.Id : g.Enabled;
+            var isOn = active != null && active.Id == g.Id;
 
             var p0 = ImGui.GetCursorScreenPos();
             if (ImGui.Selectable($"##pmGroupItem_{g.Id}", isSelected, ImGuiSelectableFlags.AllowItemOverlap, new Vector2(listWidth, GroupRowHeight)))
             {
-                if (exclusive)
-                    _selectedExclusiveId = g.Id;
-                else
-                    _selectedPersistentId = g.Id;
+                _selectedExclusiveId = g.Id;
                 ResetRenameState();
             }
 
@@ -1366,11 +1406,11 @@ internal sealed class MainWindow : Window
                 ImGui.GetColorU32(Dim),
                 countText);
 
-            // 名称：激活/开启的集合高亮，其余为普通亮色；不再写“已激活/未激活（已开启/已关闭）”。
+            // 名称：激活的情景高亮，其余为普通亮色；不再写“已激活/未激活”。
             // 宽度按子窗口内容坐标计算（名称从 x=10 起，到数量文字左侧留 10px 间隔为止）；列表宽度已按最长名称自适应，正常不会截断。
             var nameMaxWidth = Math.Max(40f, countRightX - countTextWidth - 10f - 10f);
             var nameText = FitText(g.Name, nameMaxWidth);
-            var nameColor = isOn ? (exclusive ? Teal : Gold) : normalName;
+            var nameColor = isOn ? Teal : normalName;
             drawList.AddText(new Vector2(p0.X + 10f, textY), ImGui.GetColorU32(nameColor), nameText);
             if (nameText.Length < g.Name.Length && ImGui.IsMouseHoveringRect(p0, new Vector2(p0.X + actionX - 6f, p0.Y + GroupRowHeight)))
                 ImGui.SetTooltip(g.Name);
@@ -1382,44 +1422,31 @@ internal sealed class MainWindow : Window
                 PushButtonColors(ButtonOff, ButtonOffHovered, ButtonOffActive);
             else
                 PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
-            var buttonLabel = (isOn ? "关闭" : (exclusive ? "启用" : "开启")) + $"##pmRowToggle_{g.Id}";
+            var buttonLabel = (isOn ? "关闭" : "启用") + $"##pmRowToggle_{g.Id}";
             var clicked = ImGui.Button(buttonLabel, new Vector2(GroupRowActionWidth, 0f));
             PopButtonColors();
             ImGui.EndDisabled();
 
             if (clicked)
             {
-                if (exclusive)
-                {
-                    if (isOn)
-                        ExecuteGroupOp($"关闭情景模式「{g.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
-                    else
-                        ExecuteGroupOp($"切换到情景模式「{g.Name}」", () => GroupPlanner.SwitchExclusive(_config, g.Id));
-                }
+                if (isOn)
+                    ExecuteGroupOp($"关闭情景模式「{g.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
                 else
-                {
-                    if (isOn)
-                        ExecuteGroupOp($"关闭常驻集合「{g.Name}」", () => GroupPlanner.DisablePersistent(_config, g.Id));
-                    else
-                        ExecuteGroupOp($"开启常驻集合「{g.Name}」", () => GroupPlanner.EnablePersistent(_config, g.Id));
-                }
+                    ExecuteGroupOp($"切换到情景模式「{g.Name}」", () => GroupPlanner.SwitchExclusive(_config, g.Id));
             }
 
             ImGui.SetCursorScreenPos(new Vector2(p0.X, p0.Y + GroupRowHeight + 2f));
         }
     }
 
-    private void DrawEmptyDetail(GroupType kind)
+    private void DrawEmptyDetail()
     {
         ImGui.Spacing();
-        ImGui.TextDisabled(kind == GroupType.Persistent
-            ? "在左侧选择一个常驻集合，或在顶部工具条新建一个。"
-            : "在左侧选择一个情景模式，或在顶部工具条新建一个。");
+        ImGui.TextDisabled("在左侧选择一个情景模式，或在顶部工具条新建一个。");
     }
 
     private void DrawGroupDetail(PluginGroup g)
     {
-        var exclusive = g.Type == GroupType.Exclusive;
         var busy = _controller.IsBusy;
 
         // ---- 名称：默认只读展示（防止误输入改掉名称），点名称后的铅笔图标才进入编辑 ----
@@ -1464,53 +1491,27 @@ internal sealed class MainWindow : Window
         }
 
         // ---- 状态说明与启停按钮 ----
-        if (exclusive)
-        {
-            var isActive = _config.ActiveExclusiveId == g.Id;
-            ImGui.TextColored(isActive ? Green : Gray, isActive
-                ? "当前已激活：其成员插件保持开启，常驻集合持有的插件不受影响"
-                : "未激活：当前不按此情景调整插件");
+        var isActive = _config.ActiveExclusiveId == g.Id;
+        ImGui.TextColored(isActive ? Green : Gray, isActive
+            ? "当前已激活：其成员插件保持开启，常驻插件不受影响"
+            : "未激活：当前不按此情景调整插件");
 
-            ImGui.BeginDisabled(busy);
-            if (isActive)
-            {
-                PushButtonColors(ButtonOff, ButtonOffHovered, ButtonOffActive);
-                if (ImGui.Button("关闭此情景##pmGroupToggle", new Vector2(160f, 0f)))
-                    ExecuteGroupOp($"关闭情景模式「{g.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
-                PopButtonColors();
-            }
-            else
-            {
-                PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
-                if (ImGui.Button("切换到此情景##pmGroupToggle", new Vector2(160f, 0f)))
-                    ExecuteGroupOp($"切换到情景模式「{g.Name}」", () => GroupPlanner.SwitchExclusive(_config, g.Id));
-                PopButtonColors();
-            }
-            ImGui.EndDisabled();
+        ImGui.BeginDisabled(busy);
+        if (isActive)
+        {
+            PushButtonColors(ButtonOff, ButtonOffHovered, ButtonOffActive);
+            if (ImGui.Button("关闭此情景##pmGroupToggle", new Vector2(160f, 0f)))
+                ExecuteGroupOp($"关闭情景模式「{g.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
+            PopButtonColors();
         }
         else
         {
-            ImGui.TextColored(g.Enabled ? Green : Gray, g.Enabled
-                ? "已开启：成员插件保持开启，直到关闭本集合或移出成员"
-                : "已关闭：成员插件不被本集合保持");
-
-            ImGui.BeginDisabled(busy);
-            if (g.Enabled)
-            {
-                PushButtonColors(ButtonOff, ButtonOffHovered, ButtonOffActive);
-                if (ImGui.Button("关闭集合##pmGroupToggle", new Vector2(160f, 0f)))
-                    ExecuteGroupOp($"关闭常驻集合「{g.Name}」", () => GroupPlanner.DisablePersistent(_config, g.Id));
-                PopButtonColors();
-            }
-            else
-            {
-                PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
-                if (ImGui.Button("开启集合##pmGroupToggle", new Vector2(160f, 0f)))
-                    ExecuteGroupOp($"开启常驻集合「{g.Name}」", () => GroupPlanner.EnablePersistent(_config, g.Id));
-                PopButtonColors();
-            }
-            ImGui.EndDisabled();
+            PushButtonColors(ButtonOn, ButtonOnHovered, ButtonOnActive);
+            if (ImGui.Button("切换到此情景##pmGroupToggle", new Vector2(160f, 0f)))
+                ExecuteGroupOp($"切换到情景模式「{g.Name}」", () => GroupPlanner.SwitchExclusive(_config, g.Id));
+            PopButtonColors();
         }
+        ImGui.EndDisabled();
 
         SameLineRight(96f);
         ImGui.BeginDisabled(busy);
@@ -1529,7 +1530,7 @@ internal sealed class MainWindow : Window
         ImGui.TextDisabled($"{g.Plugins.Count} 个");
 
         ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-        ImGui.TextWrapped("在「插件列表 → 合集管理」里勾选本集合可加入成员；移出正持有它的集合会立即关闭该插件。");
+        ImGui.TextWrapped("在「插件列表 → 合集管理」里勾选本情景可加入成员；移出正持有它的情景会立即关闭该插件（常驻插件不受影响）。");
         ImGui.PopStyleColor();
 
         var membersHeight = Math.Max(100f, ImGui.GetContentRegionAvail().Y - 4f);
@@ -1538,7 +1539,7 @@ internal sealed class MainWindow : Window
         {
             if (g.Plugins.Count == 0)
             {
-                ImGui.TextDisabled("暂无成员。到「插件列表」页点击插件行的「合集管理」，勾选本集合即可加入。");
+                ImGui.TextDisabled("暂无成员。到「插件列表」页点击插件行的「合集管理」，勾选本情景即可加入。");
             }
             else if (ImGui.BeginTable($"##pmMemberTable_{g.Id}", 2,
                          ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoSavedSettings))
@@ -1569,7 +1570,7 @@ internal sealed class MainWindow : Window
                     if (ImGui.Button($"移出##pmRemove_{g.Id}_{internalName}", new Vector2(56f, 0f)))
                     {
                         var displayName = entry?.Name ?? internalName;
-                        ExecuteGroupOp($"从集合「{g.Name}」移出「{displayName}」", () => GroupPlanner.RemoveFromGroup(_config, g.Id, internalName));
+                        ExecuteGroupOp($"从情景模式「{g.Name}」移出「{displayName}」", () => GroupPlanner.RemoveFromGroup(_config, g.Id, internalName));
                     }
                     ImGui.EndDisabled();
                 }
@@ -1611,9 +1612,8 @@ internal sealed class MainWindow : Window
 
     // ==================== 从原生合集导入 ====================
 
-    private void OpenImportDialog(GroupType kind)
+    private void OpenImportDialog()
     {
-        _importKind = kind;
         _importError = null;
 
         var collections = _controller.GetNativeCollections(out var error);
@@ -1653,21 +1653,10 @@ internal sealed class MainWindow : Window
         if (!ImGui.BeginPopupModal("从插件合集导入##pmImportPopup"))
             return;
 
-        ImGui.TextColored(Accent, "从卫月原生「合集」导入");
+        ImGui.TextColored(Accent, "从卫月原生「合集」导入为情景模式");
         ImGui.PushStyleColor(ImGuiCol.Text, Gray);
-        ImGui.TextWrapped("只导入所选合集中「已启用且当前已安装」的插件；新集合默认未开启/未激活，不会立刻改变插件状态。名称重复时自动追加 (2)、(3)…");
+        ImGui.TextWrapped("只导入所选合集中「已启用且当前已安装」的插件；每个所选合集导入为一个新的情景模式（默认未激活，不会立刻改变插件状态）。名称重复时自动追加 (2)、(3)…");
         ImGui.PopStyleColor();
-        ImGui.Spacing();
-
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextDisabled("导入为");
-        ImGui.SameLine(0f, 8f);
-        if (ImGui.RadioButton("常驻集合##pmImportKindP", _importKind == GroupType.Persistent))
-            _importKind = GroupType.Persistent;
-        ImGui.SameLine(0f, 16f);
-        if (ImGui.RadioButton("情景模式##pmImportKindE", _importKind == GroupType.Exclusive))
-            _importKind = GroupType.Exclusive;
-
         ImGui.Spacing();
 
         var installed = GetInstalledSet();
@@ -1681,7 +1670,7 @@ internal sealed class MainWindow : Window
         if (_importError != null)
         {
             ImGui.TextColored(Red, _importError);
-            ImGui.TextWrapped("无法读取原生合集。请确认当前 Dalamud 版本，或改用各集合页手动新建并添加成员。");
+            ImGui.TextWrapped("无法读取原生合集。请确认当前 Dalamud 版本，或改用「情景模式」页手动新建并添加成员。");
         }
         else if (_nativeCollections.Count == 0)
         {
@@ -1763,22 +1752,18 @@ internal sealed class MainWindow : Window
         if (chosen.Count == 0)
             return;
 
-        var (created, outcomes) = GroupPlanner.ImportFromCollections(_config, _importKind, chosen, installed);
+        var (created, outcomes) = GroupPlanner.ImportFromCollections(_config, chosen, installed);
         foreach (var outcome in outcomes)
             _controller.AppendLog("导入：" + outcome.Message);
 
-        var kindText = _importKind == GroupType.Persistent ? "常驻集合" : "情景模式";
         if (created.Count > 0)
         {
             _config.Save();
-            if (_importKind == GroupType.Persistent)
-                _selectedPersistentId = created[0].Id;
-            else
-                _selectedExclusiveId = created[0].Id;
+            _selectedExclusiveId = created[0].Id;
             ResetRenameState();
 
             var skipped = outcomes.Count - created.Count;
-            var summary = $"导入完成：新建 {created.Count} 个{kindText}" + (skipped > 0 ? $"，跳过 {skipped} 个（详情见日志）" : string.Empty);
+            var summary = $"导入完成：新建 {created.Count} 个情景模式" + (skipped > 0 ? $"，跳过 {skipped} 个（详情见日志）" : string.Empty);
             _controller.Notify(summary);
         }
         else
@@ -1898,6 +1883,51 @@ internal sealed class MainWindow : Window
         GroupPlanner.RenameGroup(_config, g.Id, trimmed);
         _config.Save();
         ResetRenameState();
+    }
+
+    /// <summary>
+    /// 常驻标题后的“管理常驻”图标按钮：自绘垃圾桶图标（不依赖字体是否含符号字形），
+    /// 点击进入/退出常驻管理模式（开启后条目右侧出现红色叉号，可把插件移出常驻）；
+    /// 激活时金色高亮底板 + 亮色图标表示正在管理中，悬停高亮并提示。
+    /// </summary>
+    private static bool DrawPersistentManageIconButton(bool active)
+    {
+        const float size = 20f;
+        var min = ImGui.GetCursorScreenPos();
+        var max = min + new Vector2(size, size);
+        var clicked = ImGui.InvisibleButton("##pmPersistentManage", new Vector2(size, size));
+        var hovered = ImGui.IsItemHovered();
+        if (hovered)
+            ImGui.SetTooltip(active ? "结束管理（退出移除常驻）" : "管理常驻插件（移除常驻）");
+
+        var drawList = ImGui.GetWindowDrawList();
+        if (active)
+        {
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(0.95f, 0.80f, 0.45f, 0.22f)), 4f);
+            drawList.AddRect(min, max, ImGui.GetColorU32(new Vector4(0.95f, 0.80f, 0.45f, 0.70f)), 4f);
+        }
+        else if (hovered)
+        {
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 4f);
+        }
+
+        var color = ImGui.GetColorU32(active
+            ? new Vector4(1f, 0.88f, 0.60f, 1f)
+            : hovered
+                ? new Vector4(0.98f, 0.86f, 0.58f, 1f)
+                : new Vector4(0.72f, 0.64f, 0.46f, 1f));
+
+        // 垃圾桶：桶盖 + 提手 + 桶身（两侧竖线 + 底边）+ 桶内竖纹。
+        drawList.AddLine(min + new Vector2(5.2f, 6.4f), min + new Vector2(14.8f, 6.4f), color, 1.7f);
+        drawList.AddLine(min + new Vector2(8.4f, 6.2f), min + new Vector2(8.4f, 4.6f), color, 1.5f);
+        drawList.AddLine(min + new Vector2(8.4f, 4.6f), min + new Vector2(11.6f, 4.6f), color, 1.5f);
+        drawList.AddLine(min + new Vector2(11.6f, 4.6f), min + new Vector2(11.6f, 6.2f), color, 1.5f);
+        drawList.AddLine(min + new Vector2(6.4f, 8.2f), min + new Vector2(7.0f, 15.6f), color, 1.6f);
+        drawList.AddLine(min + new Vector2(13.6f, 8.2f), min + new Vector2(13.0f, 15.6f), color, 1.6f);
+        drawList.AddLine(min + new Vector2(7.0f, 15.6f), min + new Vector2(13.0f, 15.6f), color, 1.6f);
+        drawList.AddLine(min + new Vector2(10f, 9.6f), min + new Vector2(10f, 13.8f), color, 1.3f);
+
+        return clicked;
     }
 
     /// <summary>
