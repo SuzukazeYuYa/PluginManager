@@ -423,7 +423,7 @@ internal sealed class MainWindow : Window
                     ExecuteGroupOp($"切换到情景模式「{g.Name}」", () => GroupPlanner.SwitchExclusive(_config, g.Id));
 
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(isActive ? $"当前情景：{g.Name}" : g.Name);
+                    ShowScenarioTooltip(g, isActive);
 
                 hasPrev = true;
             }
@@ -530,6 +530,34 @@ internal sealed class MainWindow : Window
 
         // 快捷操作页内容总高度 → 动态更新窗口最小高度，保证全部元素完整显示。
         UpdateQuickTabMinHeight(ImGui.GetCursorPosY());
+    }
+
+    /// <summary>
+    /// 悬停情景模式按钮时的提示文本：第一行为情景名称（当前情景带前缀），下面是成员插件列表（每个一行，显示插件名，
+    /// 未安装的成员回退为内部名）；悬停即可预览该情景包含哪些插件，不必点开「情景模式」页。
+    /// </summary>
+    private void ShowScenarioTooltip(PluginGroup g, bool isActive)
+    {
+        var builder = new System.Text.StringBuilder();
+        if (isActive)
+            builder.Append("当前情景：");
+        builder.Append(g.Name);
+
+        if (g.Plugins.Count == 0)
+        {
+            builder.Append("\n暂无成员插件");
+        }
+        else
+        {
+            builder.Append($"\n成员插件（{g.Plugins.Count} 个）：");
+            foreach (var internalName in g.Plugins)
+            {
+                var entry = FindEntry(internalName);
+                builder.Append("\n· ").Append(entry?.Name ?? internalName);
+            }
+        }
+
+        ImGui.SetTooltip(builder.ToString());
     }
 
     /// <summary>
