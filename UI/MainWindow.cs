@@ -561,6 +561,7 @@ internal sealed class MainWindow : Window
     private void DrawQuickTab()
     {
         RefreshMinWidth();
+        var quickContentLeftX = ImGui.GetCursorScreenPos().X;
         var busy = _controller.IsBusy;
         var exclusiveGroups = _config.Groups.Where(g => g.Type == GroupType.Exclusive).ToList();
         var active = GroupPlanner.GetActiveExclusive(_config);
@@ -658,17 +659,26 @@ internal sealed class MainWindow : Window
                 }
             }
 
-            // 「关闭当前情景模式」单独一行，放在情景模式区域最下面，同样是快捷方式同款带边框圆角按钮（文字居中）。
+            // 「关闭当前情景模式」单独一行，放在情景模式区域最下面，同样是快捷方式同款带边框圆角按钮（文字居中），
+            // 按钮整块在内容区内水平居中。
+            var closeScenarioButtonWidth = QuickButtonWidth("关闭当前情景模式");
             ImGui.Spacing();
+            ImGui.SetCursorScreenPos(new Vector2(
+                quickContentLeftX + (GridContentWidth() - closeScenarioButtonWidth) * 0.5f,
+                ImGui.GetCursorScreenPos().Y));
             if (DrawQuickCardButton(
                     "##pmQuickDeactivate",
                     "关闭当前情景模式",
-                    QuickButtonWidth("关闭当前情景模式"),
+                    closeScenarioButtonWidth,
                     ButtonOff, ButtonOffHovered, ButtonOffActive,
                     active != null && !busy)
                 && active != null)
                 ExecuteGroupOp($"关闭情景模式「{active.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
         }
+
+        // 情景模式区域与「常驻开启」区域之间的分割线。
+        ImGui.Spacing();
+        ImGui.Separator();
 
         // ---- 常驻开启（纯文字彩色标题，无外框；与上一组之间加大间距；全局唯一列表：始终开启、优先级最高） ----
         ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
@@ -720,6 +730,9 @@ internal sealed class MainWindow : Window
         var favorites = CollectFavoriteEntries();
         if (favorites.Count > 0)
         {
+            // 「常驻开启」区域与「快捷方式」区域之间的分割线。
+            ImGui.Spacing();
+            ImGui.Separator();
             ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
             var favoriteRowTop = ImGui.GetCursorScreenPos().Y;
             var favoriteTabHeight = DrawSectionTitleTab("快捷方式", Favorite);
