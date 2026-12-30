@@ -43,7 +43,7 @@ public static class GroupPlanner
     {
         holders = new List<string>();
         if (IsPersistent(config, internalName))
-            holders.Add("常驻");
+            holders.Add("常驻开启");
 
         var active = GetActiveExclusive(config);
         if (active != null && IsInGroup(active, internalName))
@@ -121,7 +121,7 @@ public static class GroupPlanner
 
         config.Favorites.Remove(internalName);
         config.PersistentPlugins.Add(internalName);
-        changes.Add(new PluginChange(internalName, true, "设为常驻（始终开启）"));
+        changes.Add(new PluginChange(internalName, true, "设为常驻开启（始终开启）"));
         return changes;
     }
 
@@ -136,7 +136,7 @@ public static class GroupPlanner
             return changes;
 
         if (!IsWantedByGroups(config, internalName))
-            changes.Add(new PluginChange(internalName, false, "移除常驻"));
+            changes.Add(new PluginChange(internalName, false, "移除常驻开启"));
         return changes;
     }
 
@@ -233,7 +233,7 @@ public static class GroupPlanner
                 internalName,
                 true,
                 group.Type == GroupType.Persistent
-                    ? $"加入常驻列表"
+                    ? $"加入常驻开启列表"
                     : $"加入当前情景模式「{group.Name}」"));
         }
 
@@ -285,7 +285,7 @@ public static class GroupPlanner
     {
         if (IsLockedOn(config, internalName, out var holders))
         {
-            reason = "由" + string.Join("、", holders) + "保持开启，无法单独关闭；常驻插件需先移除常驻，情景插件请关闭情景或移出成员";
+            reason = "由" + string.Join("、", holders) + "保持开启，无法单独关闭；常驻开启插件需先移除常驻开启，情景插件请关闭情景或移出成员";
             return false;
         }
 
@@ -317,7 +317,7 @@ public static class GroupPlanner
         foreach (var plugin in config.PersistentPlugins)
         {
             if (seen.Add(plugin))
-                changes.Add(new PluginChange(plugin, true, "重新应用：常驻插件保持开启"));
+                changes.Add(new PluginChange(plugin, true, "重新应用：常驻开启插件保持开启"));
         }
 
         foreach (var group in config.Groups)

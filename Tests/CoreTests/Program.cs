@@ -53,7 +53,7 @@ internal static class Program
         ExpectChanges("常驻：空白名称不加入", GroupPlanner.AddPersistent(cfg, "  "));
         Check("常驻：视为已分组、被规则要求开启并锁定",
             GroupPlanner.IsManaged(cfg, "A") && GroupPlanner.IsWantedByGroups(cfg, "A")
-            && GroupPlanner.IsLockedOn(cfg, "A", out var holders) && holders.Contains("常驻"));
+            && GroupPlanner.IsLockedOn(cfg, "A", out var holders) && holders.Contains("常驻开启"));
         Check("常驻：禁止手动关闭并给出常驻原因",
             !GroupPlanner.CanManuallyDisable(cfg, "A", out var reason) && reason.Contains("常驻") && CatchManualOff(cfg, "A"));
 

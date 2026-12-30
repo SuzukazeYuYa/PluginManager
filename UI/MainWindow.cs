@@ -479,7 +479,7 @@ internal sealed class MainWindow : Window
 
         const string kindText = "情景模式";
         ImGui.TextColored(Red, $"确定删除{kindText}「{group.Name}」吗？");
-        ImGui.TextWrapped("删除后不可恢复。若该情景正处于激活状态，其成员插件会按规则关闭（常驻插件不受影响）。");
+        ImGui.TextWrapped("删除后不可恢复。若该情景正处于激活状态，其成员插件会按规则关闭（常驻开启插件不受影响）。");
         ImGui.Spacing();
 
         if (ImGui.Button("删除##pmDeleteYes", new Vector2(110f, 0f)))
@@ -597,14 +597,14 @@ internal sealed class MainWindow : Window
 
         if (persistentEntries.Count == 0)
         {
-            ImGui.TextDisabled("还没有常驻插件。在「插件列表」点插件行的「合集管理」，勾选「设为常驻」后这里会显示（始终开启、优先级最高）。");
+            ImGui.TextDisabled("还没有常驻开启插件。在「插件列表」点插件行的「合集管理」，勾选「设为常驻开启」后这里会显示（始终开启、优先级最高）。");
         }
         else
         {
             if (_persistentManageMode)
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-                ImGui.TextWrapped("点击条目右侧的红色叉号即可把插件移出常驻（移出后不再强制保持开启）；再次点击标题旁的垃圾桶图标结束管理。");
+                ImGui.TextWrapped("点击条目右侧的红色叉号即可把插件移出常驻开启（移出后不再强制保持开启）；再次点击标题旁的垃圾桶图标结束管理。");
                 ImGui.PopStyleColor();
             }
 
@@ -1019,9 +1019,9 @@ internal sealed class MainWindow : Window
             ImGui.SetCursorScreenPos(delPos);
             var clicked = DrawPersistentDeleteButton($"##pmPersistentDelete_{p.InternalName}", PersistentChipDeleteSize, out var delHovered);
             if (delHovered)
-                ImGui.SetTooltip(busy ? "正在执行其他操作，请稍候" : $"移出常驻「{p.Name}」");
+                ImGui.SetTooltip(busy ? "正在执行其他操作，请稍候" : $"移出常驻开启「{p.Name}」");
             if (clicked && !busy)
-                ExecuteGroupOp($"移除常驻「{p.Name}」", () => GroupPlanner.RemovePersistent(_config, p.InternalName));
+                ExecuteGroupOp($"移除常驻开启「{p.Name}」", () => GroupPlanner.RemovePersistent(_config, p.InternalName));
         }
 
         // 名称被缩写或截断时，悬停名称区域显示完整名称（删除按钮区域的提示由按钮自己给出）。
@@ -1348,7 +1348,7 @@ internal sealed class MainWindow : Window
         if (p.IsSelf)
             return "不能在此关闭管理器自身";
         if (locked)
-            return "由" + string.Join("、", holders) + "保持开启，无法单独关闭；常驻插件需先移除常驻，情景插件请关闭情景或移出成员";
+            return "由" + string.Join("、", holders) + "保持开启，无法单独关闭；常驻开启插件需先移除常驻开启，情景插件请关闭情景或移出成员";
         if (p.IsBusyState)
             return "插件正在加载或卸载，请稍候";
         if (busy)
@@ -1452,7 +1452,7 @@ internal sealed class MainWindow : Window
             if (drew)
                 ImGui.SameLine(0f, 10f);
             ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(Gold, "常驻");
+            ImGui.TextColored(Gold, "常驻开启");
             drew = true;
         }
 
@@ -1505,13 +1505,13 @@ internal sealed class MainWindow : Window
         ImGui.EndDisabled();
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("管理该插件：是否常驻、属于哪些情景模式、是否加入快捷方式");
+            ImGui.SetTooltip("管理该插件：是否常驻开启、属于哪些情景模式、是否加入快捷方式");
 
         if (!ImGui.BeginPopup(popupId))
             return;
 
         ImGui.TextColored(Accent, FitText(p.Name, 300f));
-        ImGui.TextDisabled("勾选即加入、取消即移出；常驻与快捷方式全局唯一");
+        ImGui.TextDisabled("勾选即加入、取消即移出；常驻开启与快捷方式全局唯一");
         ImGui.Separator();
 
         // 顺序：常驻 → 快捷方式 → 情景模式（快捷方式在情景模式上方）。
@@ -1527,16 +1527,16 @@ internal sealed class MainWindow : Window
     /// <summary>合集管理弹窗里的「常驻」区：全局唯一、始终开启、优先级最高；勾选立即开启该插件，取消即移出常驻。</summary>
     private void DrawPersistentSection(PluginEntry p, bool busy)
     {
-        ImGui.TextColored(Gold, "常驻");
+        ImGui.TextColored(Gold, "常驻开启");
         var isPersistent = GroupPlanner.IsPersistent(_config, p.InternalName);
 
         ImGui.BeginDisabled(busy);
-        if (ImGui.Checkbox($"设为常驻##pmPersistent_{p.InternalName}", ref isPersistent))
+        if (ImGui.Checkbox($"设为常驻开启##pmPersistent_{p.InternalName}", ref isPersistent))
         {
             if (isPersistent)
-                ExecuteGroupOp($"把「{p.Name}」设为常驻", () => GroupPlanner.AddPersistent(_config, p.InternalName));
+                ExecuteGroupOp($"把「{p.Name}」设为常驻开启", () => GroupPlanner.AddPersistent(_config, p.InternalName));
             else
-                ExecuteGroupOp($"移除常驻「{p.Name}」", () => GroupPlanner.RemovePersistent(_config, p.InternalName));
+                ExecuteGroupOp($"移除常驻开启「{p.Name}」", () => GroupPlanner.RemovePersistent(_config, p.InternalName));
         }
         ImGui.EndDisabled();
 
@@ -1561,7 +1561,7 @@ internal sealed class MainWindow : Window
                 var changes = GroupPlanner.AddFavorite(_config, p.InternalName);
                 if (changes.Count > 0)
                 {
-                    if (!_controller.TryApply($"把「{p.Name}」加入快捷方式（移除常驻）", changes, announceInChat: true))
+                    if (!_controller.TryApply($"把「{p.Name}」加入快捷方式（移除常驻开启）", changes, announceInChat: true))
                         ShowNotice("上一项操作还在执行，请稍候");
                 }
                 else
@@ -1578,7 +1578,7 @@ internal sealed class MainWindow : Window
         ImGui.EndDisabled();
 
         ImGui.SameLine(0f, 10f);
-        ImGui.TextDisabled("显示在快捷操作页，可随时开关（与常驻互斥）");
+        ImGui.TextDisabled("显示在快捷操作页，可随时开关（与常驻开启互斥）");
     }
 
     /// <summary>合集管理弹窗里的「情景模式」区：勾选加入/取消移出当前插件。</summary>
@@ -1677,7 +1677,7 @@ internal sealed class MainWindow : Window
         if (ImGui.Button("重新应用分组规则##pmReapply", new Vector2(148f, 0f)))
             ExecuteGroupOp("重新应用分组规则", () => GroupPlanner.Reapply(_config));
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("按当前常驻列表与当前情景重新同步受管插件的开关（常驻始终开启）；未受管插件不受影响。");
+            ImGui.SetTooltip("按当前常驻开启列表与当前情景重新同步受管插件的开关（常驻开启始终开启）；未受管插件不受影响。");
 
         ImGui.SameLine(0f, 8f);
         if (ImGui.Button("从插件合集导入##pmImportOpen", new Vector2(138f, 0f)))
@@ -1917,7 +1917,7 @@ internal sealed class MainWindow : Window
         // ---- 状态说明与启停按钮 ----
         var isActive = _config.ActiveExclusiveId == g.Id;
         ImGui.TextColored(isActive ? Green : Gray, isActive
-            ? "当前已激活：其成员插件保持开启，常驻插件不受影响"
+            ? "当前已激活：其成员插件保持开启，常驻开启插件不受影响"
             : "未激活：当前不按此情景调整插件");
 
         ImGui.BeginDisabled(busy);
@@ -1954,7 +1954,7 @@ internal sealed class MainWindow : Window
         ImGui.TextDisabled($"{g.Plugins.Count} 个");
 
         ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-        ImGui.TextWrapped("在「插件列表 → 合集管理」里勾选本情景可加入成员；移出正持有它的情景会立即关闭该插件（常驻插件不受影响）。");
+        ImGui.TextWrapped("在「插件列表 → 合集管理」里勾选本情景可加入成员；移出正持有它的情景会立即关闭该插件（常驻开启插件不受影响）。");
         ImGui.PopStyleColor();
 
         var membersHeight = Math.Max(100f, ImGui.GetContentRegionAvail().Y - 4f);
@@ -2322,7 +2322,7 @@ internal sealed class MainWindow : Window
         var clicked = ImGui.InvisibleButton("##pmPersistentManage", new Vector2(size, size));
         var hovered = ImGui.IsItemHovered();
         if (hovered)
-            ImGui.SetTooltip(active ? "结束管理（退出移除常驻）" : "管理常驻插件（移除常驻）");
+            ImGui.SetTooltip(active ? "结束管理（退出移除常驻开启）" : "管理常驻开启插件（移除常驻开启）");
 
         var drawList = ImGui.GetWindowDrawList();
         if (active)
