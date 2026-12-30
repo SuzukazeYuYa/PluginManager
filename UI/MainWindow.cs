@@ -131,13 +131,13 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 窗口最小宽度（ImGui 实际像素）：4 个收藏夹条目宽度 + 3 个条目间距 + 窗口左右内边距 + 10px 余量。
-    /// 默认字体（汉字宽 16px、窗口内边距 8px）下：4×218 + 3×8 + 16 + 10 = 922px（与截图一致）；
-    /// 不预留滚动条宽度（快捷操作页最小高度会保证内容完整显示），也不掺杂任何高度数据。
+    /// 窗口锁定宽度（ImGui 实际像素）：4 个收藏夹条目宽度 + 3 个条目间距 + 窗口左右内边距。
+    /// 不再额外加右侧余量，4 个条目正好铺满左右内边距之间的内容区，左右边距完全相等、界面左右对称。
+    /// 默认字体（汉字宽 16px、窗口内边距 8px）下：4×218 + 3×8 + 16 = 912px。
     /// </summary>
     private static float DesiredMinWidthPx() =>
         FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1)
-        + ImGui.GetStyle().WindowPadding.X * 2f + 10f;
+        + ImGui.GetStyle().WindowPadding.X * 2f;
 
     /// <summary>首次绘制时按实际字体设定窗口默认/最小尺寸初值（宽度=X=4 个收藏夹条目并排多一点；高度先给 456px，随后按内容动态计算）。</summary>
     private void ApplyInitialWindowMetrics()
