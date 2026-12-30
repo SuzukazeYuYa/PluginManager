@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>PluginManager</AssemblyName>
     <RootNamespace>PluginManager</RootNamespace>
-    <Version>1.0.0.25</Version>
+    <Version>1.0.0.26</Version>
     <Copyright>MuAi</Copyright>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>

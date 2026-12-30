@@ -10,7 +10,7 @@ using PluginManager.Runtime;
 
 namespace PluginManager.UI;
 
-/// <summary>插件管理器主窗口：快捷操作 / 插件列表 / 情景模式（互斥集合）；常驻与收藏夹是快捷操作页上的全局唯一列表。</summary>
+/// <summary>插件管理器主窗口：快捷操作 / 插件列表 / 情景模式（互斥集合）；常驻与快捷方式是快捷操作页上的全局唯一列表。</summary>
 internal sealed class MainWindow : Window
 {
     private const float GroupRowHeight = 34f;
@@ -23,7 +23,7 @@ internal sealed class MainWindow : Window
     private const float SwitchHeight = 22f;
     private const float PluginActionsWidth = 140f;
 
-    // 首页收藏夹条目尺寸
+    // 首页快捷方式条目尺寸
     private const float FavoriteIconSize = 22f;
     private const float FavoriteSwitchWidth = 36f;
     private const float FavoriteSwitchHeight = 18f;
@@ -75,14 +75,14 @@ internal sealed class MainWindow : Window
     private string? _pendingDeleteGroupId;
     private bool _openDeletePopup;
 
-    // ---- 收藏夹拖动排序（管理） ----
+    // ---- 快捷方式拖动排序（管理） ----
     private bool _favoriteManageMode;
     private int _dragFavoriteIndex = -1;
 
     // ---- 常驻管理（开启后显示移除按钮，可把插件移出常驻） ----
     private bool _persistentManageMode;
 
-    // ---- 窗口最小尺寸（X=宽度：4 个收藏夹条目并排再多一点；Y=高度：按快捷操作页全部内容动态计算） ----
+    // ---- 窗口最小尺寸（X=宽度：4 个快捷方式条目并排再多一点；Y=高度：按快捷操作页全部内容动态计算） ----
     // 注意：Dalamud 的 Window.Size / SizeConstraints 以“未缩放单位”传入，WindowHost 会用 ImGuiHelpers.GlobalScale 乘一次；
     // 而这里的 CalcTextSize / GetContentRegionAvail / GetWindowHeight 都是 ImGui 实际像素，所以存入前统一除以 WindowScale。
     private bool _minWindowApplied;
@@ -138,7 +138,7 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 窗口锁定宽度（ImGui 实际像素）：4 个收藏夹条目宽度 + 3 个条目间距 + 窗口左右内边距。
+    /// 窗口锁定宽度（ImGui 实际像素）：4 个快捷方式条目宽度 + 3 个条目间距 + 窗口左右内边距。
     /// 不再额外加右侧余量，4 个条目正好铺满左右内边距之间的内容区，左右边距完全相等、界面左右对称。
     /// 默认字体（汉字宽 16px、窗口内边距 8px）下：4×218 + 3×8 + 16 = 912px。
     /// </summary>
@@ -146,7 +146,7 @@ internal sealed class MainWindow : Window
         FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1)
         + ImGui.GetStyle().WindowPadding.X * 2f;
 
-    /// <summary>首次绘制时按实际字体设定窗口默认/最小尺寸初值（宽度=X=4 个收藏夹条目并排多一点；高度先给 456px，随后按内容动态计算）。</summary>
+    /// <summary>首次绘制时按实际字体设定窗口默认/最小尺寸初值（宽度=X=4 个快捷方式条目并排多一点；高度先给 456px，随后按内容动态计算）。</summary>
     private void ApplyInitialWindowMetrics()
     {
         _minWindowApplied = true;
@@ -493,7 +493,7 @@ internal sealed class MainWindow : Window
         else
         {
             // 情景按钮统一宽度：按 6 个汉字宽排版；名称超 6 个字符只显示前 4 个 + "..."（悬停看全名）。
-            // 全部采用收藏夹同款“带边框圆角长方形”方案：当前激活项绿色底板 + 亮白文字作图形化区分，文字在按钮内居中。
+            // 全部采用快捷方式同款“带边框圆角长方形”方案：当前激活项绿色底板 + 亮白文字作图形化区分，文字在按钮内居中。
             var scenarioButtonWidth = ScenarioButtonWidth();
             var lineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
             var hasPrev = false;
@@ -526,12 +526,12 @@ internal sealed class MainWindow : Window
                 hasPrev = true;
             }
 
-            // 「关闭当前情景」单独一行，放在情景模式区域最下面，同样是收藏夹同款带边框圆角按钮（文字居中）。
+            // 「关闭当前情景模式」单独一行，放在情景模式区域最下面，同样是快捷方式同款带边框圆角按钮（文字居中）。
             ImGui.Spacing();
             if (DrawQuickCardButton(
                     "##pmQuickDeactivate",
-                    "关闭当前情景",
-                    QuickButtonWidth("关闭当前情景"),
+                    "关闭当前情景模式",
+                    QuickButtonWidth("关闭当前情景模式"),
                     ButtonOff, ButtonOffHovered, ButtonOffActive,
                     active != null && !busy)
                 && active != null)
@@ -569,7 +569,7 @@ internal sealed class MainWindow : Window
                 ImGui.PopStyleColor();
             }
 
-            // 常驻条目左对齐自动换行（与收藏夹一样成列），仅条目内部文字居中（见 DrawPersistentChip）。
+            // 常驻条目左对齐自动换行（与快捷方式一样成列），仅条目内部文字居中（见 DrawPersistentChip）。
             var persistentLineRight = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
             var hasPersistentPrev = false;
             var chipWidth = PersistentChipWidth(_persistentManageMode);
@@ -583,13 +583,13 @@ internal sealed class MainWindow : Window
             }
         }
 
-        // ---- 收藏夹（统一页签风格标题；全局唯一的特殊合集；放在首页最下面；没有已安装的收藏插件时整段不显示；条目左对齐成列） ----
+        // ---- 快捷方式（统一页签风格标题；全局唯一的特殊合集；放在首页最下面；没有已安装的快捷方式插件时整段不显示；条目左对齐成列） ----
         var favorites = CollectFavoriteEntries();
         if (favorites.Count > 0)
         {
             ImGui.Spacing();
             var favoriteRowTop = ImGui.GetCursorScreenPos().Y;
-            var favoriteTabHeight = DrawSectionTitleTab("收藏夹", Favorite);
+            var favoriteTabHeight = DrawSectionTitleTab("快捷方式", Favorite);
             // 标题不显示数量；管理按钮紧跟标题，用排序图标（上下双箭头）表示，不写“管理/取消”文字。
             SameLineCentered(favoriteRowTop, favoriteTabHeight, 8f, 20f);
             if (DrawFavoriteManageIconButton(_favoriteManageMode))
@@ -603,7 +603,7 @@ internal sealed class MainWindow : Window
             if (_favoriteManageMode)
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, Dim);
-                ImGui.TextWrapped("按住收藏条目拖到另一个条目上即可调整顺序；再次点击标题旁的排序图标结束拖动调整。");
+                ImGui.TextWrapped("按住快捷方式条目拖到另一个条目上即可调整顺序；再次点击标题旁的排序图标结束拖动调整。");
                 ImGui.PopStyleColor();
             }
 
@@ -638,7 +638,7 @@ internal sealed class MainWindow : Window
     {
         var builder = new System.Text.StringBuilder();
         if (isActive)
-            builder.Append("当前情景：");
+            builder.Append("当前情景模式：");
         builder.Append(g.Name);
 
         if (g.Plugins.Count == 0)
@@ -659,8 +659,8 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 快捷操作页统一的“收藏夹同款”按钮/条目底板：带边框圆角长方形（6px 圆角、1px 浅色描边）+ 内部水平/垂直居中文字。
-    /// 情景模式按钮与「关闭当前情景」按钮走这里，与收藏夹、常驻条目的圆角底板保持同一视觉风格；
+    /// 快捷操作页统一的“快捷方式同款”按钮/条目底板：带边框圆角长方形（6px 圆角、1px 浅色描边）+ 内部水平/垂直居中文字。
+    /// 情景模式按钮与「关闭当前情景」按钮走这里，与快捷方式、常驻条目的圆角底板保持同一视觉风格；
     /// 命中用 InvisibleButton（不依赖 ImGui 默认方形按钮框），禁用时整体压暗。
     /// </summary>
     private static bool DrawQuickCardButton(string id, string label, float width, Vector4 fill, Vector4 fillHovered, Vector4 fillActive, bool enabled, float height = FavoriteChipHeight)
@@ -695,7 +695,7 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 快捷操作页统一的分区标题“页签”样式（情景模式 / 常驻 / 收藏夹共用同一高度、内边距与文字样式）：
+    /// 快捷操作页统一的分区标题“页签”样式（情景模式 / 常驻 / 快捷方式共用同一高度、内边距与文字样式）：
     /// 圆角底板 + 描边 + 底部强调线 + 居中标题文字。返回页签高度，供 <see cref="SameLineCentered"/> 居中放置右侧附加内容。
     /// </summary>
     private static float DrawSectionTitleTab(string title, Vector4 color)
@@ -726,18 +726,18 @@ internal sealed class MainWindow : Window
         ImGui.SetCursorScreenPos(new Vector2(pos.X, MathF.Round(rowTopY + (rowHeight - itemHeight) * 0.5f)));
     }
 
-    /// <summary>收藏夹名称栏固定宽度 = 8 个汉字宽（按当前字体实际像素计算，字体缩放时同步变化）。</summary>
+    /// <summary>快捷方式名称栏固定宽度 = 8 个汉字宽（按当前字体实际像素计算，字体缩放时同步变化）。</summary>
     private static float FavoriteNameMaxWidth() => ImGui.CalcTextSize("汉").X * FavoriteNameDisplay.MaxFullWidthCharacters;
 
-    /// <summary>收藏夹条目固定宽度：内边距 + 图标 + 间距 + 8 个汉字宽的名称栏 + 间距 + 图形开关 + 内边距。</summary>
+    /// <summary>快捷方式条目固定宽度：内边距 + 图标 + 间距 + 8 个汉字宽的名称栏 + 间距 + 图形开关 + 内边距。</summary>
     private static float FavoriteChipWidth() =>
         FavoriteChipPadding * 2f + FavoriteIconSize + 6f + FavoriteNameMaxWidth() + 10f + FavoriteSwitchWidth;
 
-    /// <summary>常驻条目名称栏固定宽度 = 8 个汉字宽（与收藏夹条目同款，按当前字体实际像素计算）。</summary>
+    /// <summary>常驻条目名称栏固定宽度 = 8 个汉字宽（与快捷方式条目同款，按当前字体实际像素计算）。</summary>
     private static float PersistentNameMaxWidth() => FavoriteNameMaxWidth();
 
     /// <summary>
-    /// 常驻条目固定宽度：与收藏夹条目同款，但始终开启所以没有开关——内边距 + 图标 + 间距 + 8 个汉字宽名称栏 + 内边距；
+    /// 常驻条目固定宽度：与快捷方式条目同款，但始终开启所以没有开关——内边距 + 图标 + 间距 + 8 个汉字宽名称栏 + 内边距；
     /// 管理模式再加删除叉号的位置。
     /// </summary>
     private static float PersistentChipWidth(bool manageMode) =>
@@ -745,7 +745,7 @@ internal sealed class MainWindow : Window
         + (manageMode ? 6f + PersistentChipDeleteSize : 0f);
 
     /// <summary>
-    /// 首页条目的显示名（收藏夹 / 常驻共用）：能放下就完整显示；放不下时，英文名改用首字母缩写
+    /// 首页条目的显示名（快捷方式 / 常驻共用）：能放下就完整显示；放不下时，英文名改用首字母缩写
     /// （缩写仍放不下再省略截断），中文等非英文名直接省略截断。悬停条目可看完整名称。
     /// </summary>
     private static string ChipDisplayName(string name, float maxWidth)
@@ -777,7 +777,7 @@ internal sealed class MainWindow : Window
         return list;
     }
 
-    /// <summary>按配置顺序收集「已安装且非自身」的收藏插件（未安装的收藏项不显示，也不参与排序下标）。</summary>
+    /// <summary>按配置顺序收集「已安装且非自身」的快捷方式插件（未安装的快捷方式项不显示，也不参与排序下标）。</summary>
     private List<PluginEntry> CollectFavoriteEntries()
     {
         var list = new List<PluginEntry>();
@@ -791,7 +791,7 @@ internal sealed class MainWindow : Window
         return list;
     }
 
-    /// <summary>把界面上下标为 from/to 的收藏条目调换位置（经 GroupPlanner.MoveFavorite 改配置并立即保存）。</summary>
+    /// <summary>把界面上下标为 from/to 的快捷方式条目调换位置（经 GroupPlanner.MoveFavorite 改配置并立即保存）。</summary>
     private void MoveFavoriteByDisplayedIndex(int from, int to)
     {
         var shown = CollectFavoriteEntries();
@@ -803,10 +803,10 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 首页收藏夹条目：图标 + 名称 + 图形化开关（用胶囊滑块的颜色与圆钮位置表示开关，不用文字）。
+    /// 首页快捷方式条目：图标 + 名称 + 图形化开关（用胶囊滑块的颜色与圆钮位置表示开关，不用文字）。
     /// 普通模式：点击滑块单独开关该插件——被常驻/当前情景持有时锁定为开（压暗不可点，悬停提示持有者），
     /// 处于关闭状态时可直接开启，未被锁定时可自由开关。
-    /// 管理（拖动排序）模式：整块条目作为拖放源与拖放目标，按住拖到另一条目上即可调整收藏顺序（立即保存）；此时开关仅作图形展示。
+    /// 管理（拖动排序）模式：整块条目作为拖放源与拖放目标，按住拖到另一条目上即可调整快捷方式顺序（立即保存）；此时开关仅作图形展示。
     /// </summary>
     private void DrawFavoriteItem(PluginEntry p, bool busy, int index, bool manageMode)
     {
@@ -870,7 +870,7 @@ internal sealed class MainWindow : Window
             {
                 _dragFavoriteIndex = index;
                 ImGui.SetDragDropPayload(FavoriteDragPayloadType, new byte[] { 1 }, (ImGuiCond)0);
-                ImGui.TextUnformatted("收藏：" + p.Name);
+                ImGui.TextUnformatted("快捷方式：" + p.Name);
                 ImGui.EndDragDropSource();
             }
 
@@ -886,7 +886,7 @@ internal sealed class MainWindow : Window
             }
 
             if (chipHovered)
-                ImGui.SetTooltip(nameText != p.Name ? p.Name + "\n按住拖动调整收藏夹顺序" : "按住拖动调整收藏夹顺序");
+                ImGui.SetTooltip(nameText != p.Name ? p.Name + "\n按住拖动调整快捷方式顺序" : "按住拖动调整快捷方式顺序");
             return;
         }
 
@@ -901,7 +901,7 @@ internal sealed class MainWindow : Window
             try
             {
                 var changes = GroupPlanner.ManualToggle(_config, p.InternalName, target);
-                if (!_controller.TryApply(target ? $"开启收藏插件「{p.Name}」" : $"关闭收藏插件「{p.Name}」", changes, announceInChat: false))
+                if (!_controller.TryApply(target ? $"开启快捷方式插件「{p.Name}」" : $"关闭快捷方式插件「{p.Name}」", changes, announceInChat: false))
                     ShowNotice("上一项操作还在执行，请稍候");
             }
             catch (Exception ex)
@@ -920,7 +920,7 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 首页常驻条目：与收藏夹条目同款圆角底板 + 22px 图标 + 名称（始终开启状态：蓝色底板），
+    /// 首页常驻条目：与快捷方式条目同款圆角底板 + 22px 图标 + 名称（始终开启状态：蓝色底板），
     /// 但常驻即始终开启，所以没有开关、宽度更窄（不显示文字，也不可切换开关）。
     /// 普通模式只展示；管理模式下条目右侧出现红色圆形叉号按钮，点击把该插件移出常驻（不再强制保持开启）。
     /// </summary>
@@ -933,11 +933,11 @@ internal sealed class MainWindow : Window
         var p0 = ImGui.GetCursorScreenPos();
         var drawList = ImGui.GetWindowDrawList();
 
-        // 与收藏夹「开启」状态同款底板：常驻即始终开启。
+        // 与快捷方式「开启」状态同款底板：常驻即始终开启。
         drawList.AddRectFilled(p0, p0 + size, ImGui.GetColorU32(new Vector4(0.20f, 0.31f, 0.48f, 0.95f)), 6f);
         drawList.AddRect(p0, p0 + size, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 6f);
 
-        // 图标（与收藏夹条目同款 22px）
+        // 图标（与快捷方式条目同款 22px）
         var iconMin = p0 + new Vector2(FavoriteChipPadding, MathF.Round((height - FavoriteIconSize) * 0.5f));
         var texture = _controller.GetIcon(p) ?? _controller.DefaultIcon;
         if (texture != null)
@@ -1275,7 +1275,7 @@ internal sealed class MainWindow : Window
 
     /// <summary>
     /// 纯绘制胶囊开关（不创建任何 ImGui 项）：开启时圆钮在右、蓝色轨道；关闭时圆钮在左、灰色轨道。
-    /// 禁用的视觉会保留状态色但压暗（被集合锁定 / 忙碌 / 自身）。收藏夹管理模式下用它画不可点的静态图形。
+    /// 禁用的视觉会保留状态色但压暗（被集合锁定 / 忙碌 / 自身）。快捷方式管理模式下用它画不可点的静态图形。
     /// </summary>
     private static void DrawToggleSwitchVisual(Vector2 min, bool value, bool enabled, bool hovered, float width, float height)
     {
@@ -1394,16 +1394,16 @@ internal sealed class MainWindow : Window
         ImGui.EndDisabled();
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("管理该插件：是否常驻、属于哪些情景模式、是否加入收藏夹");
+            ImGui.SetTooltip("管理该插件：是否常驻、属于哪些情景模式、是否加入快捷方式");
 
         if (!ImGui.BeginPopup(popupId))
             return;
 
         ImGui.TextColored(Accent, FitText(p.Name, 300f));
-        ImGui.TextDisabled("勾选即加入、取消即移出；常驻与收藏夹全局唯一");
+        ImGui.TextDisabled("勾选即加入、取消即移出；常驻与快捷方式全局唯一");
         ImGui.Separator();
 
-        // 顺序：常驻 → 收藏夹 → 情景模式（收藏夹在情景模式上方）。
+        // 顺序：常驻 → 快捷方式 → 情景模式（快捷方式在情景模式上方）。
         DrawPersistentSection(p, busy);
         ImGui.Separator();
         DrawFavoriteSection(p, busy);
@@ -1430,27 +1430,27 @@ internal sealed class MainWindow : Window
         ImGui.EndDisabled();
 
         ImGui.SameLine(0f, 10f);
-        ImGui.TextDisabled("始终开启、优先级最高（与收藏夹互斥）");
+        ImGui.TextDisabled("始终开启、优先级最高（与快捷方式互斥）");
     }
 
     /// <summary>
-    /// 合集管理弹窗里的「收藏夹」区：全局唯一、平时只是归属标记（可随时开关），与常驻互斥——
-    /// 勾选加入收藏夹时若插件是常驻，会自动移出常驻（未被当前情景持有时同时关闭该插件）。
+    /// 合集管理弹窗里的「快捷方式」区：全局唯一、平时只是归属标记（可随时开关），与常驻互斥——
+    /// 勾选加入快捷方式时若插件是常驻，会自动移出常驻（未被当前情景持有时同时关闭该插件）。
     /// </summary>
     private void DrawFavoriteSection(PluginEntry p, bool busy)
     {
-        ImGui.TextColored(Favorite, "收藏夹");
+        ImGui.TextColored(Favorite, "快捷方式");
         var isFavorite = GroupPlanner.IsFavorite(_config, p.InternalName);
 
         ImGui.BeginDisabled(busy);
-        if (ImGui.Checkbox($"加入收藏夹##pmFavorite_{p.InternalName}", ref isFavorite))
+        if (ImGui.Checkbox($"加入快捷方式##pmFavorite_{p.InternalName}", ref isFavorite))
         {
             if (isFavorite)
             {
                 var changes = GroupPlanner.AddFavorite(_config, p.InternalName);
                 if (changes.Count > 0)
                 {
-                    if (!_controller.TryApply($"把「{p.Name}」加入收藏夹（移除常驻）", changes, announceInChat: true))
+                    if (!_controller.TryApply($"把「{p.Name}」加入快捷方式（移除常驻）", changes, announceInChat: true))
                         ShowNotice("上一项操作还在执行，请稍候");
                 }
                 else
@@ -2244,8 +2244,8 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 收藏夹标题后的“管理收藏夹（拖动排序）”图标按钮：自绘上下双箭头（不依赖字体是否含符号字形），
-    /// 点击进入/退出拖动排序模式；激活时用收藏夹粉色高亮底板 + 亮色图标表示正在管理中，悬停高亮并提示。
+    /// 快捷方式标题后的“管理快捷方式（拖动排序）”图标按钮：自绘上下双箭头（不依赖字体是否含符号字形），
+    /// 点击进入/退出拖动排序模式；激活时用快捷方式粉色高亮底板 + 亮色图标表示正在管理中，悬停高亮并提示。
     /// </summary>
     private static bool DrawFavoriteManageIconButton(bool active)
     {
@@ -2255,7 +2255,7 @@ internal sealed class MainWindow : Window
         var clicked = ImGui.InvisibleButton("##pmFavManage", new Vector2(size, size));
         var hovered = ImGui.IsItemHovered();
         if (hovered)
-            ImGui.SetTooltip(active ? "结束管理（退出拖动排序）" : "管理收藏夹（拖动排序）");
+            ImGui.SetTooltip(active ? "结束管理（退出拖动排序）" : "管理快捷方式（拖动排序）");
 
         var drawList = ImGui.GetWindowDrawList();
         if (active)
