@@ -1134,7 +1134,7 @@ internal sealed class MainWindow : Window
         drawList.AddLine(arrowTip, new Vector2(arrowTip.X, pos.Y + 8.4f), color, 1.7f);
 
         if (hovered)
-            ImGui.SetTooltip(!p.IsLoaded ? "插件未加载，无法打开设置/主页" : "打开插件设置/主页");
+            ImGui.SetTooltip(!p.IsLoaded ? "插件未加载，无法打开" : "打开插件");
 
         if (clicked && !_controller.TryOpenPluginUi(p))
             ShowNotice($"「{p.Name}」没有可打开的设置/主页（或插件未加载）");
