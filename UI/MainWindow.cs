@@ -2181,8 +2181,9 @@ internal sealed class MainWindow : Window
                         ExecuteGroupOp($"从情景模式「{g.Name}」移出「{displayName}」", () => GroupPlanner.RemoveFromGroup(_config, g.Id, internalName));
                     ImGui.EndDisabled();
 
-                    if (rowHovered && ImGui.GetMousePos().X < removeLeftX - 4f)
-                        ImGui.SetTooltip(nameText != displayName ? displayName + "\n按住拖动调整成员顺序" : "按住拖动调整成员顺序");
+                    // 仅名称被截断时悬停显示完整名称（不再额外弹出「按住拖动…」等提示）。
+                    if (rowHovered && nameText != displayName && ImGui.GetMousePos().X < removeLeftX - 4f)
+                        ImGui.SetTooltip(displayName);
 
                     ImGui.SetCursorScreenPos(new Vector2(p0.X, p0.Y + rowHeight + 2f));
                 }
