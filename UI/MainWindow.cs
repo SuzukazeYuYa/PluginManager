@@ -1563,7 +1563,7 @@ internal sealed class MainWindow : Window
 
     /// <summary>
     /// 「状态」列：运行状态 + 所属归属标签合并展示。开启/关闭/运行中这些开关本身已表达的状态不再用文字重复；
-    /// 仅显示异常/过渡状态（未运行、加载中、加载失败、API 过时等）以及常驻/情景标签；被规则锁定时第二行提示「已锁定保持开启」。
+    /// 仅显示异常/过渡状态（未运行、加载中、加载失败、API 过时等）以及常驻开启（金色）/快捷方式（粉色）/情景标签；被规则锁定时第二行提示「已锁定保持开启」。
     /// </summary>
     private void DrawPluginStateCell(PluginEntry p, bool locked)
     {
@@ -1583,6 +1583,15 @@ internal sealed class MainWindow : Window
                 ImGui.SameLine(0f, 10f);
             ImGui.AlignTextToFramePadding();
             ImGui.TextColored(Gold, "常驻开启");
+            drew = true;
+        }
+
+        if (GroupPlanner.IsFavorite(_config, p.InternalName))
+        {
+            if (drew)
+                ImGui.SameLine(0f, 10f);
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Favorite, "快捷方式");
             drew = true;
         }
 
