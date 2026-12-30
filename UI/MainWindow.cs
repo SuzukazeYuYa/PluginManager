@@ -2193,9 +2193,9 @@ internal sealed class MainWindow : Window
 
     private static float QuickButtonWidth(string text) => ImGui.CalcTextSize(text).X + 28f;
 
-    /// <summary>首页情景模式按钮的统一宽度：按 6 个汉字宽计算（与实际字体缩放同步）。</summary>
+    /// <summary>首页情景模式按钮的统一宽度：按 6 个汉字宽计算后再加宽 1px（+29px，与实际字体缩放同步）。</summary>
     private static float ScenarioButtonWidth() =>
-        ImGui.CalcTextSize(new string('汉', ScenarioNameDisplay.MaxCharacters)).X + 28f;
+        ImGui.CalcTextSize(new string('汉', ScenarioNameDisplay.MaxCharacters)).X + 29f;
 
     /// <summary>取多行文本的第一行非空内容（清单里的 Punchline 可能带换行与缩进）。</summary>
     private static string FirstLine(string? text)
