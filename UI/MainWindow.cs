@@ -35,6 +35,9 @@ internal sealed class MainWindow : Window
     // 首页常驻条目管理模式下右侧删除图标按钮的尺寸
     private const float PersistentChipDeleteSize = 16f;
 
+    // 首页快捷方式 / 常驻条目内「打开插件设置/主页」齿轮图标按钮的尺寸（与名称区间距 6px）
+    private const float OpenUiButtonSize = 18f;
+
     private static readonly Vector4 Accent = new(0.55f, 0.75f, 1.00f, 1f);
     private static readonly Vector4 Green = new(0.45f, 0.85f, 0.55f, 1f);
     private static readonly Vector4 Yellow = new(0.95f, 0.78f, 0.40f, 1f);
@@ -140,7 +143,7 @@ internal sealed class MainWindow : Window
     /// <summary>
     /// 窗口锁定宽度（ImGui 实际像素）：4 个快捷方式条目宽度 + 3 个条目间距 + 窗口左右内边距。
     /// 不再额外加右侧余量，4 个条目正好铺满左右内边距之间的内容区，左右边距完全相等、界面左右对称。
-    /// 默认字体（汉字宽 16px、窗口内边距 8px）下：4×218 + 3×8 + 16 = 912px。
+    /// 默认字体（汉字宽 16px、窗口内边距 8px）下：单个快捷方式条目 240px，4×240 + 3×8 + 16 = 1000px。
     /// </summary>
     private static float DesiredMinWidthPx() =>
         FavoriteChipWidth() * MinFavoriteColumns + QuickButtonSpacing * (MinFavoriteColumns - 1)
@@ -729,20 +732,29 @@ internal sealed class MainWindow : Window
     /// <summary>快捷方式名称栏固定宽度 = 8 个汉字宽（按当前字体实际像素计算，字体缩放时同步变化）。</summary>
     private static float FavoriteNameMaxWidth() => ImGui.CalcTextSize("汉").X * FavoriteNameDisplay.MaxFullWidthCharacters;
 
-    /// <summary>快捷方式条目固定宽度：内边距 + 图标 + 间距 + 8 个汉字宽的名称栏 + 间距 + 图形开关 + 内边距。</summary>
+    /// <summary>快捷方式条目固定宽度：内边距 + 图标 + 间距 + 8 个汉字宽的名称栏 + 间距 + 打开设置/主页按钮 + 间距 + 图形开关 + 内边距。</summary>
     private static float FavoriteChipWidth() =>
-        FavoriteChipPadding * 2f + FavoriteIconSize + 6f + FavoriteNameMaxWidth() + 10f + FavoriteSwitchWidth;
+        FavoriteChipPadding * 2f + FavoriteIconSize + 6f + FavoriteNameMaxWidth() + 6f + OpenUiButtonSize + 8f + FavoriteSwitchWidth;
 
     /// <summary>常驻条目名称栏固定宽度 = 8 个汉字宽（与快捷方式条目同款，按当前字体实际像素计算）。</summary>
     private static float PersistentNameMaxWidth() => FavoriteNameMaxWidth();
 
     /// <summary>
-    /// 常驻条目固定宽度：与快捷方式条目同款，但始终开启所以没有开关——内边距 + 图标 + 间距 + 8 个汉字宽名称栏 + 内边距；
-    /// 管理模式再加删除叉号的位置。
+    /// 常驻条目固定宽度：与快捷方式条目同款，但始终开启所以没有开关——内边距 + 图标 + 间距 + 8 个汉字宽名称栏 + 间距 +
+    /// 打开设置/主页按钮 + 内边距；管理模式再加删除叉号的位置（齿轮按钮与删除叉号位置固定不变）。
     /// </summary>
     private static float PersistentChipWidth(bool manageMode) =>
-        FavoriteChipPadding * 2f + FavoriteIconSize + 6f + PersistentNameMaxWidth()
+        FavoriteChipPadding * 2f + FavoriteIconSize + 6f + PersistentNameMaxWidth() + 6f + OpenUiButtonSize
         + (manageMode ? 6f + PersistentChipDeleteSize : 0f);
+
+    /// <summary>快捷方式条目内「打开设置/主页」按钮相对条目左上角的位置（位于名称栏与开关之间）。</summary>
+    private static Vector2 FavoriteOpenUiButtonOffset(float width, float height) =>
+        new(width - FavoriteChipPadding - FavoriteSwitchWidth - 8f - OpenUiButtonSize, MathF.Round((height - OpenUiButtonSize) * 0.5f));
+
+    /// <summary>常驻条目内「打开设置/主页」按钮相对条目左上角的位置（管理模式也保持不变，删除叉号在其右侧）。</summary>
+    private static Vector2 PersistentOpenUiButtonOffset(float width, float height, bool manageMode) =>
+        new(width - FavoriteChipPadding - OpenUiButtonSize - (manageMode ? 6f + PersistentChipDeleteSize : 0f),
+            MathF.Round((height - OpenUiButtonSize) * 0.5f));
 
     /// <summary>
     /// 首页条目的显示名（快捷方式 / 常驻共用）：能放下就完整显示；放不下时，英文名改用首字母缩写
@@ -859,6 +871,9 @@ internal sealed class MainWindow : Window
         var namePos = p0 + new Vector2(FavoriteChipPadding + FavoriteIconSize + 6f, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
         drawList.AddText(namePos, ImGui.GetColorU32(isOn ? new Vector4(0.96f, 0.97f, 1f, 1f) : new Vector4(0.74f, 0.78f, 0.86f, 1f)), nameText);
 
+        // 齿轮图形按钮：打开该插件的设置/主页（管理模式下只绘制压暗图标，不参与点击，避免与整块拖拽冲突）
+        DrawOpenPluginUiButton(p, p0 + FavoriteOpenUiButtonOffset(width, height), !manageMode);
+
         var switchPos = p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth, MathF.Round((height - FavoriteSwitchHeight) * 0.5f));
 
         if (manageMode)
@@ -910,8 +925,9 @@ internal sealed class MainWindow : Window
             }
         }
 
-        // 名称被缩写或截断时，悬停名称区域显示完整名称（开关区域的提示由开关自己给出）。
-        if (nameText != p.Name && ImGui.IsMouseHoveringRect(p0, p0 + new Vector2(width - FavoriteChipPadding - FavoriteSwitchWidth - 2f, height)))
+        // 名称被缩写或截断时，悬停名称区域显示完整名称（开关/齿轮按钮区域的提示由控件自己给出）。
+        var nameAreaRight = FavoriteChipPadding + FavoriteIconSize + 6f + FavoriteNameMaxWidth();
+        if (nameText != p.Name && ImGui.IsMouseHoveringRect(p0, p0 + new Vector2(nameAreaRight, height)))
             ImGui.SetTooltip(p.Name);
 
         // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响开关点击。
@@ -955,14 +971,18 @@ internal sealed class MainWindow : Window
                 ImGui.GetColorU32(new Vector4(0.85f, 0.90f, 1f, 1f)), initial);
         }
 
-        // 名称：在常驻条目内水平居中（整条居中；过长可能压到左侧图标或右侧删除按钮时，限制在图标与删除按钮之间的名称区域内）
-        var nameWidth = ImGui.CalcTextSize(nameText).X;
+        // 名称：在常驻条目内水平居中（整条居中；过长可能压到左侧图标或右侧齿轮/删除按钮时，限制在图标与按钮之间的名称区域内）
+        var openOffset = PersistentOpenUiButtonOffset(width, height, manageMode);
         var textAreaLeft = FavoriteChipPadding + FavoriteIconSize + 6f;
-        var textAreaRight = width - FavoriteChipPadding - (manageMode ? PersistentChipDeleteSize + 6f : 0f);
+        var textAreaRight = openOffset.X - 6f;
+        var nameWidth = ImGui.CalcTextSize(nameText).X;
         var nameX = MathF.Round((width - nameWidth) * 0.5f);
         nameX = Math.Clamp(nameX, textAreaLeft, MathF.Max(textAreaLeft, textAreaRight - nameWidth));
         var namePos = p0 + new Vector2(nameX, MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
         drawList.AddText(namePos, ImGui.GetColorU32(new Vector4(0.96f, 0.97f, 1f, 1f)), nameText);
+
+        // 齿轮图形按钮：打开该插件的设置/主页（常驻条目管理模式也保持可点，删除叉号在其右侧）
+        DrawOpenPluginUiButton(p, p0 + openOffset, true);
 
         if (manageMode)
         {
@@ -983,6 +1003,51 @@ internal sealed class MainWindow : Window
         // 用等尺寸 Dummy 占位，供外层按 GetItemRectMax() 自动换行；Dummy 不参与命中，不影响删除点击。
         ImGui.SetCursorScreenPos(p0);
         ImGui.Dummy(size);
+    }
+
+    /// <summary>
+    /// 首页快捷方式 / 常驻条目内的齿轮图形按钮：打开该插件的设置界面（优先）或主页。
+    /// 非交互模式只画压暗的齿轮（快捷方式拖拽管理时不影响整块拖拽）；交互模式点击调用控制器 TryOpenPluginUi。
+    /// </summary>
+    private void DrawOpenPluginUiButton(PluginEntry p, Vector2 pos, bool interactive)
+    {
+        var size = new Vector2(OpenUiButtonSize, OpenUiButtonSize);
+        var hovered = false;
+        var clicked = false;
+        if (interactive)
+        {
+            ImGui.SetCursorScreenPos(pos);
+            ImGui.InvisibleButton($"##pmOpenPluginUi_{p.InternalName}", size);
+            hovered = ImGui.IsItemHovered();
+            clicked = ImGui.IsItemClicked();
+        }
+
+        var drawList = ImGui.GetWindowDrawList();
+        var max = pos + size;
+        if (hovered)
+            drawList.AddRectFilled(pos, max, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.14f)), 4f);
+
+        var color = ImGui.GetColorU32(!interactive
+            ? new Vector4(0.55f, 0.58f, 0.64f, 0.55f)
+            : hovered
+                ? new Vector4(1f, 1f, 1f, 1f)
+                : new Vector4(0.78f, 0.84f, 0.96f, 1f));
+
+        // 齿轮：中心圆环 + 8 个齿（自绘，不依赖字体字形）
+        var center = pos + new Vector2(size.X * 0.5f, size.Y * 0.5f);
+        drawList.AddCircle(center, 3.1f, color, 16, 1.4f);
+        for (var i = 0; i < 8; i++)
+        {
+            var angle = i * MathF.PI / 4f;
+            var dir = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
+            drawList.AddLine(center + dir * 4.2f, center + dir * 6.0f, color, 1.5f);
+        }
+
+        if (hovered)
+            ImGui.SetTooltip(!p.IsLoaded ? "插件未加载，无法打开设置/主页" : "打开插件设置/主页");
+
+        if (clicked && !_controller.TryOpenPluginUi(p))
+            ShowNotice($"「{p.Name}」没有可打开的设置/主页（或插件未加载）");
     }
 
     /// <summary>常驻条目管理模式下的红色圆形叉号删除按钮（自绘，不依赖字体字形）。</summary>
@@ -1359,18 +1424,32 @@ internal sealed class MainWindow : Window
             drew = true;
         }
 
+        // 所属情景模式合并为一个文本：「情景·名称1、名称2、名称3」，不再给每个名称重复加「情景·」；
+        // 状态列宽度不够时按可用宽度省略截断，悬停显示完整文本。任一情景为当前激活情景时整体用青色高亮，否则用灰色。
+        var scenarioNames = new List<string>();
+        var anyScenarioActive = false;
         foreach (var g in _config.Groups)
         {
             if (g.Type != GroupType.Exclusive || !g.Plugins.Contains(p.InternalName, StringComparer.Ordinal))
                 continue;
 
-            var on = _config.ActiveExclusiveId == g.Id;
-            var color = on ? Teal : Dim;
+            scenarioNames.Add(g.Name);
+            if (_config.ActiveExclusiveId == g.Id)
+                anyScenarioActive = true;
+        }
 
+        if (scenarioNames.Count > 0)
+        {
             if (drew)
                 ImGui.SameLine(0f, 10f);
+
+            var fullText = "情景·" + string.Join("、", scenarioNames);
+            var maxWidth = Math.Max(40f, ImGui.GetContentRegionAvail().X - 2f);
+            var showText = FitText(fullText, maxWidth);
             ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(color, "情景·" + g.Name);
+            ImGui.TextColored(anyScenarioActive ? Teal : Dim, showText);
+            if (showText != fullText && ImGui.IsItemHovered())
+                ImGui.SetTooltip(fullText);
             drew = true;
         }
 

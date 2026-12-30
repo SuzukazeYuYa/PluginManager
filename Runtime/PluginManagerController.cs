@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Dalamud.Interface.Textures.TextureWraps;
@@ -64,6 +65,53 @@ internal sealed class PluginManagerController
 
     /// <summary>插件图标（与卫月原生插件列表共用缓存）；尚未下载或不可用时返回 null。</summary>
     public IDalamudTextureWrap? GetIcon(PluginEntry entry) => _bridge?.TryGetPluginIcon(entry);
+
+    /// <summary>
+    /// 打开插件自己的设置界面或主页：优先调用插件 UiBuilder 的 OpenConfig（设置），没有设置界面时再调用 OpenMain（主页）。
+    /// 插件未加载、没有提供设置/主页回调或调用失败时返回 false。通过反射访问 LocalPlugin.DalamudInterface.UiBuilder 的公开事件回调
+    /// （与卫月原生插件安装器里「插件设置 / 插件主页」按钮使用同一套 UiBuilder.OpenConfig / OpenMain 内部方法）。
+    /// </summary>
+    public bool TryOpenPluginUi(PluginEntry entry)
+    {
+        try
+        {
+            if (entry.SourcePlugin is not { } localPlugin)
+                return false;
+
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var iface = localPlugin.GetType().GetProperty("DalamudInterface", flags)?.GetValue(localPlugin);
+            if (iface == null)
+                return false;
+
+            var uiBuilder = iface.GetType().GetProperty("LocalUiBuilder", flags)?.GetValue(iface)
+                            ?? iface.GetType().GetProperty("UiBuilder", flags)?.GetValue(iface);
+            if (uiBuilder == null)
+                return false;
+
+            var type = uiBuilder.GetType();
+            var hasConfig = type.GetProperty("HasConfigUi", flags)?.GetValue(uiBuilder) is true;
+            var hasMain = type.GetProperty("HasMainUi", flags)?.GetValue(uiBuilder) is true;
+
+            if (hasConfig)
+            {
+                type.GetMethod("OpenConfig", flags)?.Invoke(uiBuilder, null);
+                return true;
+            }
+
+            if (hasMain)
+            {
+                type.GetMethod("OpenMain", flags)?.Invoke(uiBuilder, null);
+                return true;
+            }
+
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _log.Error(ex, "[PluginManager] 打开插件设置/主页失败：{InternalName}", entry.InternalName);
+            return false;
+        }
+    }
 
     /// <summary>原生默认插件图标；图标缓存不可用时返回 null。</summary>
     public IDalamudTextureWrap? DefaultIcon => _bridge?.GetDefaultIcon();
