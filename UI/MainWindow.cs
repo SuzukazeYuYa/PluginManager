@@ -17,7 +17,8 @@ internal sealed class MainWindow : Window
     private const float GroupRowActionWidth = 56f;
     private const long AutoRefreshIntervalMs = 1000;
     private const float QuickButtonSpacing = 8f;
-    private const float QuickSectionGapPx = 16f; // 首页三个分区（情景模式 / 常驻开启 / 快捷方式）之间的垂直间距
+    private const float QuickSectionGapPx = 16f; // 首页分区内部标题与内容之间的间距
+    private const float QuickSectionDividerBandPx = 8f; // 分组交界分割线占用的垂直间隔带高度（线画在间隔带正中，上下等距且紧凑）
     private const int MinFavoriteColumns = 4;
     private const int ScenarioColumns = 7;
     private const int PersistentColumns = 5;
@@ -675,7 +676,7 @@ internal sealed class MainWindow : Window
         }
 
         // 情景模式区域与「常驻开启」区域之间的分割线（上下等距，垂直居中于两组之间）。
-        DrawQuickSectionDivider();
+        DrawQuickSectionDivider(quickContentLeftX);
 
         // ---- 常驻开启（纯文字彩色标题，无外框；与上一组之间加大间距；全局唯一列表：始终开启、优先级最高） ----
         ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
@@ -728,7 +729,7 @@ internal sealed class MainWindow : Window
         if (favorites.Count > 0)
         {
             // 「常驻开启」区域与「快捷方式」区域之间的分割线（上下等距，垂直居中于两组之间）。
-            DrawQuickSectionDivider();
+            DrawQuickSectionDivider(quickContentLeftX);
             var favoriteRowTop = ImGui.GetCursorScreenPos().Y;
             var favoriteTabHeight = DrawSectionTitleTab("快捷方式", Favorite);
             // 标题不显示数量；管理按钮紧跟标题，用排序图标（上下双箭头）表示，不写“管理/取消”文字。
@@ -854,14 +855,20 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 首页分组交界处的分割线：在分割线上下各留同样的 QuickSectionGapPx 间距，
-    /// 使分割线垂直居中于上一组末尾元素与下一组标题之间（不再紧贴上一组或下一组）。
+    /// 首页分组交界处的分割线：只占一个固定高度（QuickSectionDividerBandPx）的间隔带，分割线画在间隔带正中，
+    /// 不再使用 ImGui.Separator（其自带上下内边距导致空白过大且不一致）。上一元素与下一元素到分割线的距离因此完全相同且紧凑。
     /// </summary>
-    private static void DrawQuickSectionDivider()
+    private static void DrawQuickSectionDivider(float contentLeftX)
     {
-        ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
-        ImGui.Separator();
-        ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
+        var start = ImGui.GetCursorScreenPos();
+        var width = GridContentWidth();
+        var lineY = start.Y + MathF.Round(QuickSectionDividerBandPx * 0.5f);
+        var drawList = ImGui.GetWindowDrawList();
+        drawList.AddLine(new Vector2(contentLeftX, lineY), new Vector2(contentLeftX + width, lineY),
+            ImGui.GetColorU32(ImGuiCol.Separator), 1f);
+
+        ImGui.SetCursorScreenPos(new Vector2(contentLeftX, start.Y));
+        ImGui.Dummy(new Vector2(0f, QuickSectionDividerBandPx));
     }
 
     /// <summary>紧跟上一次绘制项（同一行），按行高把后续项垂直居中放置，用于分区页签标题右侧的附加文字 / 图标。</summary>
