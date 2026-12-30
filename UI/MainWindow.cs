@@ -91,6 +91,11 @@ internal sealed class MainWindow : Window
     private Vector2? _autoSize; // 上次由程序自动设定/撑大的窗口尺寸（用户未手动调整时可随最小尺寸收紧而回落）
     private bool _resetSizeCondition;
 
+    // ---- 页签切换与高度：宽度锁死；快捷操作（主页）高度按内容动态，切到其他页签时高度设为 1000px（主页高度 ≥1000px 时不变） ----
+    private const float OtherTabHeightPx = 1000f;
+    private int _activeTabIndex = -1;
+    private float _homeHeightPx;
+
     private static float WindowScale => MathF.Max(0.01f, ImGuiHelpers.GlobalScale);
 
     // ---- 从原生合集导入弹窗 ----
@@ -147,10 +152,11 @@ internal sealed class MainWindow : Window
 
     private void ApplyWindowSizeConstraints()
     {
+        // 宽度锁死：最小宽度 = 最大宽度 = _minWidth，用户无法左右拖动窗口宽度；高度仍可自由拉大。
         SizeConstraints = new WindowSizeConstraints
         {
             MinimumSize = new Vector2(_minWidth, _minHeight),
-            MaximumSize = new Vector2(4096f, 2160f),
+            MaximumSize = new Vector2(_minWidth, 2160f),
         };
     }
 
@@ -167,8 +173,7 @@ internal sealed class MainWindow : Window
             && MathF.Abs(current.X - _autoSize.Value.X) <= 1f
             && MathF.Abs(current.Y - _autoSize.Value.Y) <= 1f;
         var target = current;
-        if (current.X < _minWidth - 0.5f || (currentIsAuto && current.X > _minWidth + 0.5f))
-            target.X = _minWidth;
+        target.X = _minWidth; // 宽度锁死：窗口宽度始终等于锁定宽度
         if (current.Y < _minHeight - 0.5f || (currentIsAuto && current.Y > _minHeight + 0.5f))
             target.Y = _minHeight;
         if (MathF.Abs(target.X - current.X) <= 0.5f && MathF.Abs(target.Y - current.Y) <= 0.5f)
@@ -178,6 +183,51 @@ internal sealed class MainWindow : Window
         SizeCondition = ImGuiCond.Always;
         _resetSizeCondition = true;
         _autoSize = target;
+    }
+
+    /// <summary>设置窗口高度（单位为 ImGui 实际像素，内部换算为 Dalamud 窗口单位）；宽度始终保持锁定宽度。</summary>
+    private void SetWindowHeightPx(float heightPx)
+    {
+        var target = new Vector2(_minWidth, MathF.Max(200f, heightPx) / WindowScale);
+        var current = Size ?? target;
+        if (MathF.Abs(current.X - target.X) <= 0.5f && MathF.Abs(current.Y - target.Y) <= 0.5f)
+            return;
+
+        Size = target;
+        SizeCondition = ImGuiCond.Always;
+        _resetSizeCondition = true;
+        _autoSize = target;
+    }
+
+    /// <summary>
+    /// 页签切换时的高度规则：
+    ///   快捷操作（主页）→ 其他页签：记录主页高度；若主页高度小于 1000px，把窗口高度设为 1000px；若主页高度大于 1000px，保持当前高度不变。
+    ///   其他页签 → 快捷操作：恢复离开主页时记录的主页高度（让它回到按内容动态的紧凑高度；主页高度 ≥1000px 时也恢复为该值）。
+    ///   其他页签之间切换：主页高度小于 1000px 且当前窗口高度不足 1000px 时补到 1000px；否则保持不变。
+    /// </summary>
+    private void OnTabActivated(int tabIndex)
+    {
+        if (_activeTabIndex == tabIndex)
+            return;
+
+        var previous = _activeTabIndex;
+        _activeTabIndex = tabIndex;
+
+        if (tabIndex == 0)
+        {
+            // 回到主页：恢复离开主页时记录的主页高度（主页高度 <1000 时回到紧凑高度；≥1000 时保持原值）。
+            if (previous > 0 && _homeHeightPx > 0f)
+                SetWindowHeightPx(_homeHeightPx);
+            return;
+        }
+
+        if (previous == 0)
+            _homeHeightPx = _mainWindowHeightPx;
+        else if (_homeHeightPx <= 0f)
+            _homeHeightPx = _mainWindowHeightPx;
+
+        if (_homeHeightPx < OtherTabHeightPx && _mainWindowHeightPx < OtherTabHeightPx)
+            SetWindowHeightPx(OtherTabHeightPx);
     }
 
     /// <summary>按当前字体刷新最小宽度（只影响 X 轴/宽度，不触碰高度）。字体/界面缩放变化时自动跟进。</summary>
@@ -303,18 +353,21 @@ internal sealed class MainWindow : Window
 
         if (ImGui.BeginTabItem("快捷操作"))
         {
+            OnTabActivated(0);
             DrawQuickTab();
             ImGui.EndTabItem();
         }
 
         if (ImGui.BeginTabItem("插件列表"))
         {
+            OnTabActivated(1);
             DrawPluginTab();
             ImGui.EndTabItem();
         }
 
         if (ImGui.BeginTabItem("情景模式"))
         {
+            OnTabActivated(2);
             DrawGroupTab();
             ImGui.EndTabItem();
         }
