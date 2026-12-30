@@ -17,6 +17,7 @@ internal sealed class MainWindow : Window
     private const float GroupRowActionWidth = 56f;
     private const long AutoRefreshIntervalMs = 1000;
     private const float QuickButtonSpacing = 8f;
+    private const float QuickSectionGapPx = 16f; // 首页三个分区（情景模式 / 常驻开启 / 快捷方式）之间的垂直间距
     private const int MinFavoriteColumns = 4;
     private const int ScenarioColumns = 7;
     private const int PersistentColumns = 5;
@@ -511,7 +512,7 @@ internal sealed class MainWindow : Window
         var exclusiveGroups = _config.Groups.Where(g => g.Type == GroupType.Exclusive).ToList();
         var active = GroupPlanner.GetActiveExclusive(_config);
 
-        // ---- 情景模式（统一页签风格标题；按钮左对齐自动换行，文字在按钮内居中） ----
+        // ---- 情景模式（纯文字彩色标题，无外框；按钮左对齐自动换行，文字在按钮内居中） ----
         var scenarioRowTop = ImGui.GetCursorScreenPos().Y;
         var scenarioTabHeight = DrawSectionTitleTab("情景模式", Accent);
         var currentFull = active == null ? "当前：无" : $"当前：{active.Name}";
@@ -576,8 +577,8 @@ internal sealed class MainWindow : Window
                 ExecuteGroupOp($"关闭情景模式「{active.Name}」", () => GroupPlanner.DeactivateExclusive(_config));
         }
 
-        // ---- 常驻（统一页签风格标题；全局唯一列表：始终开启、优先级最高；无开关，条目左对齐自动换行，文字在条目内居中） ----
-        ImGui.Spacing();
+        // ---- 常驻开启（纯文字彩色标题，无外框；与上一组之间加大间距；全局唯一列表：始终开启、优先级最高） ----
+        ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
         var persistentEntries = CollectPersistentEntries();
         var persistentRowTop = ImGui.GetCursorScreenPos().Y;
         var persistentTabHeight = DrawSectionTitleTab("常驻开启", Gold);
@@ -622,11 +623,11 @@ internal sealed class MainWindow : Window
             }
         }
 
-        // ---- 快捷方式（统一页签风格标题；全局唯一的特殊合集；放在首页最下面；没有已安装的快捷方式插件时整段不显示；条目左对齐成列） ----
+        // ---- 快捷方式（纯文字彩色标题，无外框；与上一组之间加大间距；全局唯一的特殊合集；放在首页最下面） ----
         var favorites = CollectFavoriteEntries();
         if (favorites.Count > 0)
         {
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0f, QuickSectionGapPx));
             var favoriteRowTop = ImGui.GetCursorScreenPos().Y;
             var favoriteTabHeight = DrawSectionTitleTab("快捷方式", Favorite);
             // 标题不显示数量；管理按钮紧跟标题，用排序图标（上下双箭头）表示，不写“管理/取消”文字。
@@ -734,27 +735,21 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 快捷操作页统一的分区标题“页签”样式（情景模式 / 常驻 / 快捷方式共用同一高度、内边距与文字样式）：
-    /// 圆角底板 + 描边 + 底部强调线 + 居中标题文字。返回页签高度，供 <see cref="SameLineCentered"/> 居中放置右侧附加内容。
+    /// 快捷操作页统一的分区标题样式（情景模式 / 常驻开启 / 快捷方式共用）：只画纯文字彩色标题，不再画圆角底板/描边/底部强调线等外框。
+    /// 返回该行行高（至少 20px，与右侧 20px 管理图标对齐），供 <see cref="SameLineCentered"/> 居中放置右侧附加内容。
     /// </summary>
     private static float DrawSectionTitleTab(string title, Vector4 color)
     {
-        var tabHeight = MathF.Max(24f, ImGui.GetTextLineHeight() + 8f);
+        var rowHeight = MathF.Max(20f, ImGui.GetTextLineHeight());
         var textSize = ImGui.CalcTextSize(title);
-        var tabWidth = MathF.Ceiling(textSize.X + 20f);
         var p0 = ImGui.GetCursorScreenPos();
         var drawList = ImGui.GetWindowDrawList();
-        var max = p0 + new Vector2(tabWidth, tabHeight);
-        drawList.AddRectFilled(p0, max, ImGui.GetColorU32(new Vector4(color.X, color.Y, color.Z, 0.16f)), 5f);
-        drawList.AddRect(p0, max, ImGui.GetColorU32(new Vector4(color.X, color.Y, color.Z, 0.55f)), 5f);
-        drawList.AddRectFilled(p0 + new Vector2(5f, tabHeight - 2.5f), p0 + new Vector2(tabWidth - 5f, tabHeight - 0.5f),
-            ImGui.GetColorU32(color), 1f);
-        drawList.AddText(p0 + new Vector2(MathF.Round((tabWidth - textSize.X) * 0.5f), MathF.Round((tabHeight - textSize.Y) * 0.5f)),
-            ImGui.GetColorU32(color), title);
+        var textY = p0.Y + MathF.Round((rowHeight - textSize.Y) * 0.5f);
+        drawList.AddText(new Vector2(p0.X, textY), ImGui.GetColorU32(color), title);
 
         ImGui.SetCursorScreenPos(p0);
-        ImGui.Dummy(new Vector2(tabWidth, tabHeight));
-        return tabHeight;
+        ImGui.Dummy(new Vector2(MathF.Ceiling(textSize.X), rowHeight));
+        return rowHeight;
     }
 
     /// <summary>紧跟上一次绘制项（同一行），按行高把后续项垂直居中放置，用于分区页签标题右侧的附加文字 / 图标。</summary>
