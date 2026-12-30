@@ -618,6 +618,28 @@ internal sealed class MainWindow : Window
                     ShowScenarioTooltip(g, isActive);
             }
 
+            // 当前激活情景模式「通过情景模式打开」的插件列表：放在模式切换按钮与「关闭当前情景模式」按钮之间，
+            // 上方加一条分割线；条目完全复用「常驻开启」子项样式（蓝色圆角底板 + 22px 图标 + 左对齐名称 + 外链按钮），5 个/行。
+            // 已被常驻开启持有（由常驻开启保持开启）、未安装或管理器自身不列入。
+            var scenarioOpenedEntries = CollectScenarioOpenedEntries(active);
+            if (scenarioOpenedEntries.Count > 0)
+            {
+                ImGui.Spacing();
+                ImGui.Separator();
+                ImGui.Spacing();
+                var openedChipWidth = PersistentChipWidth();
+                var openedRowLeftX = ImGui.GetCursorScreenPos().X;
+                var openedRowY = ImGui.GetCursorScreenPos().Y;
+                for (var index = 0; index < scenarioOpenedEntries.Count; index++)
+                {
+                    var col = index % PersistentColumns;
+                    if (index > 0 && col == 0)
+                        openedRowY = ImGui.GetCursorScreenPos().Y;
+                    ImGui.SetCursorScreenPos(new Vector2(openedRowLeftX + col * (openedChipWidth + QuickButtonSpacing), openedRowY));
+                    DrawPersistentChip(scenarioOpenedEntries[index], busy, false);
+                }
+            }
+
             // 「关闭当前情景模式」单独一行，放在情景模式区域最下面，同样是快捷方式同款带边框圆角按钮（文字居中）。
             ImGui.Spacing();
             if (DrawQuickCardButton(
@@ -864,6 +886,29 @@ internal sealed class MainWindow : Window
         var list = new List<PluginEntry>();
         foreach (var name in _config.PersistentPlugins)
         {
+            var entry = FindEntry(name);
+            if (entry != null && !entry.IsSelf)
+                list.Add(entry);
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// 收集当前激活情景模式「通过情景模式打开」的插件：按情景成员顺序取已安装且非自身的条目，
+    /// 跳过同时属于常驻开启的插件（它们由常驻开启保持开启，不算由情景模式打开）与未安装成员。
+    /// </summary>
+    private List<PluginEntry> CollectScenarioOpenedEntries(PluginGroup? active)
+    {
+        var list = new List<PluginEntry>();
+        if (active == null)
+            return list;
+
+        foreach (var name in active.Plugins)
+        {
+            if (GroupPlanner.IsPersistent(_config, name))
+                continue;
+
             var entry = FindEntry(name);
             if (entry != null && !entry.IsSelf)
                 list.Add(entry);
