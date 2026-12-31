@@ -35,6 +35,7 @@ internal static class Program
         TestFavoriteNameDisplay();
         TestScenarioNameDisplay();
         TestGroupPluginOrder();
+        TestGroupOrder();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_passed}，失败 {_failed}");
@@ -529,6 +530,24 @@ internal static class Program
             && !GroupPlanner.MoveGroupPluginTo(cfg, g.Id, "Z", "B")
             && !GroupPlanner.MoveGroupPluginTo(cfg, g.Id, "B", "Z")
             && string.Join(",", g.Plugins) == "A,C,B");
+    }
+
+    private static void TestGroupOrder()
+    {
+        var cfg = new Configuration();
+        var a = Exclusive(cfg, "排序A", "A");
+        var b = Exclusive(cfg, "排序B", "B");
+        var c = Exclusive(cfg, "排序C", "C");
+        Check("情景排序：向后拖（A 拖到 B 上）B,A,C",
+            GroupPlanner.MoveGroupTo(cfg, a.Id, b.Id)
+            && string.Join(",", cfg.Groups.Select(g => g.Name)) == "排序B,排序A,排序C");
+        Check("情景排序：向前拖（C 拖到 A 上）B,C,A",
+            GroupPlanner.MoveGroupTo(cfg, c.Id, a.Id)
+            && string.Join(",", cfg.Groups.Select(g => g.Name)) == "排序B,排序C,排序A");
+        Check("情景排序：拖到自身或不存在的 Id 不变",
+            !GroupPlanner.MoveGroupTo(cfg, a.Id, a.Id)
+            && !GroupPlanner.MoveGroupTo(cfg, "missing", a.Id)
+            && string.Join(",", cfg.Groups.Select(g => g.Name)) == "排序B,排序C,排序A");
     }
 
     private static bool CatchManualOff(Configuration cfg, string internalName)

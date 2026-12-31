@@ -36,6 +36,8 @@ internal sealed class MainWindow : Window
     private const float MemberIconSize = 20f;
     private const string FavoriteDragPayloadType = "PM_FAVORITE";
     private const string MemberDragPayloadType = "PM_MEMBER_ROW";
+    private const string ScenarioDragPayloadType = "PM_SCENARIO";
+    private const string GroupDragPayloadType = "PM_GROUP_ROW";
 
     // 首页常驻条目管理模式下右侧删除图标按钮的尺寸
     private const float PersistentChipDeleteSize = 16f;
@@ -93,6 +95,9 @@ internal sealed class MainWindow : Window
     // ---- 快捷方式拖动排序（管理） ----
     private bool _favoriteManageMode;
     private int _dragFavoriteIndex = -1;
+    private bool _scenarioManageMode;
+    private int _dragScenarioIndex = -1;
+    private int _dragGroupIndex = -1;
     private int _dragMemberIndex = -1;
 
     // ---- 常驻管理（开启后显示移除按钮，可把插件移出常驻） ----
@@ -656,11 +661,23 @@ internal sealed class MainWindow : Window
         // ---- 情景模式（纯文字彩色标题，无外框；标题后跟 [当前情景名]/[已关闭] 状态，状态用不同颜色高亮） ----
         var scenarioRowTop = ImGui.GetCursorScreenPos().Y;
         var scenarioTabHeight = DrawSectionTitleTab("情景模式", Accent);
+        // 与快捷方式一致：标题旁的排序图标进入/退出拖动排序模式；拖动情景按钮可调整首页与情景模式页的顺序。
+        SameLineCentered(scenarioRowTop, scenarioTabHeight, 8f, 20f);
+        if (DrawFavoriteManageIconButton(_scenarioManageMode, "##pmScenarioManage"))
+        {
+            _scenarioManageMode = !_scenarioManageMode;
+            _dragScenarioIndex = -1;
+        }
         var scenarioStatusText = active == null ? "[已关闭]" : $"[{active.Name}]";
         var scenarioStatusColor = active == null ? Gray : new Vector4(0.40f, 0.95f, 0.95f, 1f);
         SameLineCentered(scenarioRowTop, scenarioTabHeight, 10f, ImGui.GetTextLineHeight());
         ImGui.TextColored(scenarioStatusColor, scenarioStatusText);
         ImGui.Spacing();
+        if (exclusiveGroups.Count == 0)
+        {
+            _scenarioManageMode = false;
+            _dragScenarioIndex = -1;
+        }
 
         // 标题下方居中显示「所有情景模式」标签。
         const string allScenariosLabel = "所有情景模式";
@@ -707,10 +724,36 @@ internal sealed class MainWindow : Window
                     isActive ? activeHover : normalHover,
                     isActive ? activePress : normalActive,
                     !busy);
+
+                // 情景排序模式：整个按钮既是拖放源也是拖放目标，拖到另一按钮上松手即调整情景顺序并保存。
+                if (_scenarioManageMode && !busy)
+                {
+                    if (ImGui.BeginDragDropSource())
+                    {
+                        _dragScenarioIndex = index;
+                        ImGui.SetDragDropPayload(ScenarioDragPayloadType, new byte[] { 1 }, (ImGuiCond)0);
+                        ImGui.TextUnformatted("情景模式：" + g.Name);
+                        ImGui.EndDragDropSource();
+                    }
+
+                    if (ImGui.BeginDragDropTarget())
+                    {
+                        var payload = ImGui.AcceptDragDropPayload(ScenarioDragPayloadType, (ImGuiDragDropFlags)0);
+                        if (!payload.IsNull && payload.IsDelivery() && _dragScenarioIndex >= 0 && _dragScenarioIndex != index
+                            && _dragScenarioIndex < exclusiveGroups.Count
+                            && GroupPlanner.MoveGroupTo(_config, exclusiveGroups[_dragScenarioIndex].Id, g.Id))
+                        {
+                            _config.Save();
+                            _dragScenarioIndex = -1;
+                        }
+                        ImGui.EndDragDropTarget();
+                    }
+                }
+
                 // 情景名称被缩写/省略时，悬停按钮显示完整名称。
                 if (text != g.Name && ImGui.IsMouseHoveringRect(buttonPos, buttonPos + new Vector2(scenarioButtonWidth, FavoriteChipHeight)))
                     ImGui.SetTooltip(g.Name);
-                if (clicked && !isActive)
+                if (!_scenarioManageMode && clicked && !isActive)
                     ExecuteGroupOp($"切换到情景模式「{g.Name}」", () => GroupPlanner.SwitchExclusive(_config, g.Id));
 
             }
@@ -2000,8 +2043,9 @@ internal sealed class MainWindow : Window
         var frameHeight = ImGui.GetFrameHeight();
         var normalName = new Vector4(0.90f, 0.92f, 0.96f, 1f);
 
-        foreach (var g in groups)
+        for (var index = 0; index < groups.Count; index++)
         {
+            var g = groups[index];
             var isSelected = g.Id == selectedId;
             var isOn = active != null && active.Id == g.Id;
 
@@ -2010,6 +2054,28 @@ internal sealed class MainWindow : Window
             {
                 _selectedExclusiveId = g.Id;
                 ResetRenameState();
+            }
+
+            // 情景模式页列表直接整行拖动排序：拖到另一情景行上松手即调整顺序并保存（与首页排序按钮、快捷方式拖动规则一致）。
+            if (!busy && ImGui.BeginDragDropSource())
+            {
+                _dragGroupIndex = index;
+                ImGui.SetDragDropPayload(GroupDragPayloadType, new byte[] { 1 }, (ImGuiCond)0);
+                ImGui.TextUnformatted("情景模式：" + g.Name);
+                ImGui.EndDragDropSource();
+            }
+
+            if (!busy && ImGui.BeginDragDropTarget())
+            {
+                var payload = ImGui.AcceptDragDropPayload(GroupDragPayloadType, (ImGuiDragDropFlags)0);
+                if (!payload.IsNull && payload.IsDelivery() && _dragGroupIndex >= 0 && _dragGroupIndex != index
+                    && _dragGroupIndex < groups.Count
+                    && GroupPlanner.MoveGroupTo(_config, groups[_dragGroupIndex].Id, g.Id))
+                {
+                    _config.Save();
+                    _dragGroupIndex = -1;
+                }
+                ImGui.EndDragDropTarget();
             }
 
             var centerY = p0.Y + GroupRowHeight * 0.5f;
@@ -2577,12 +2643,12 @@ internal sealed class MainWindow : Window
     /// 快捷方式标题后的“管理快捷方式（拖动排序）”图标按钮：自绘上下双箭头（不依赖字体是否含符号字形），
     /// 点击进入/退出拖动排序模式；激活时用快捷方式粉色高亮底板 + 亮色图标表示正在管理中，悬停高亮并提示。
     /// </summary>
-    private static bool DrawFavoriteManageIconButton(bool active)
+    private static bool DrawFavoriteManageIconButton(bool active, string id = "##pmFavManage")
     {
         const float size = 20f;
         var min = ImGui.GetCursorScreenPos();
         var max = min + new Vector2(size, size);
-        var clicked = ImGui.InvisibleButton("##pmFavManage", new Vector2(size, size));
+        var clicked = ImGui.InvisibleButton(id, new Vector2(size, size));
         var hovered = ImGui.IsItemHovered();
 
         var drawList = ImGui.GetWindowDrawList();

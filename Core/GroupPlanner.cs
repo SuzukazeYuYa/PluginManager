@@ -402,6 +402,26 @@ public static class GroupPlanner
         return true;
     }
 
+    /// <summary>
+    /// 调整情景模式（互斥集合）的排列顺序：把 <paramref name="sourceGroupId"/> 拖到 <paramref name="targetGroupId"/> 的位置。
+    /// 规则与快捷方式拖动一致：向后拖（源在目标之前）时插到目标之后；向前拖（源在目标之后）时插到目标之前。
+    /// 只改变 Groups 列表顺序（首页情景按钮顺序与情景模式页列表顺序随之更新），不改变当前激活情景与任何插件状态；
+    /// 任一 Id 不存在或两者相同则返回 false 且顺序不变。
+    /// </summary>
+    public static bool MoveGroupTo(Configuration config, string sourceGroupId, string targetGroupId)
+    {
+        var from = config.Groups.FindIndex(g => g.Id == sourceGroupId);
+        var to = config.Groups.FindIndex(g => g.Id == targetGroupId);
+        if (from < 0 || to < 0 || from == to)
+            return false;
+
+        var source = config.Groups[from];
+        config.Groups.RemoveAt(from);
+        var insertAt = Math.Clamp(to, 0, config.Groups.Count);
+        config.Groups.Insert(insertAt, source);
+        return true;
+    }
+
     // ==================== 从外部合集导入 ====================
 
     /// <summary>
