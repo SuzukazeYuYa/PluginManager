@@ -889,6 +889,28 @@ internal sealed class MainWindow : Window
             _dragFavoriteIndex = -1;
         }
 
+        // ---- 其他开启（第四个分组：未被情景模式/快捷方式/常驻开启管理、但当前已开启的插件；没有任何此类插件时整组不显示） ----
+        var otherEnabled = CollectOtherEnabledEntries();
+        if (otherEnabled.Count > 0)
+        {
+            DrawQuickSectionDivider(quickContentLeftX);
+            DrawSectionTitleTab("其他开启", Teal);
+            ImGui.Spacing();
+
+            // 外观与尺寸与快捷方式条目一致（3 列、同宽 240px）；这些条目固定是已开启状态，不使用绿色强调边框。
+            var itemWidth = FavoriteItemWidth();
+            var rowLeftX = ImGui.GetCursorScreenPos().X;
+            var rowY = ImGui.GetCursorScreenPos().Y;
+            for (var i = 0; i < otherEnabled.Count; i++)
+            {
+                var col = i % FavoriteColumns;
+                if (i > 0 && col == 0)
+                    rowY = ImGui.GetCursorScreenPos().Y;
+                ImGui.SetCursorScreenPos(new Vector2(rowLeftX + col * (itemWidth + QuickButtonSpacing), rowY));
+                DrawFavoriteItem(otherEnabled[i], busy, i, manageMode: false, emphasizeOn: false);
+            }
+        }
+
         // 快捷操作页内容总高度 → 动态更新窗口最小高度，保证全部元素完整显示。
         UpdateQuickTabMinHeight(ImGui.GetCursorPosY());
     }
@@ -1033,6 +1055,32 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
+    /// 收集「其他开启」分组插件：已开启（WantEnabled）且未被任何情景模式（Groups 成员）、快捷方式、
+    /// 常驻开启管理的已安装插件，排除插件管理器自身；按插件扫描列表（名称排序）返回。
+    /// </summary>
+    private List<PluginEntry> CollectOtherEnabledEntries()
+    {
+        var managed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in _config.Groups)
+        {
+            foreach (var name in group.Plugins)
+                managed.Add(name);
+        }
+        foreach (var name in _config.Favorites)
+            managed.Add(name);
+        foreach (var name in _config.PersistentPlugins)
+            managed.Add(name);
+
+        var selfInternalName = _controller.SelfInternalName;
+        return _controller.Plugins
+            .Where(p => !p.IsSelf
+                        && !string.Equals(p.InternalName, selfInternalName, StringComparison.Ordinal)
+                        && p.WantEnabled
+                        && !managed.Contains(p.InternalName))
+            .ToList();
+    }
+
+    /// <summary>
     /// 收集当前激活情景模式「通过情景模式打开」的插件：按情景成员顺序取已安装且非自身的条目，
     /// 跳过同时属于常驻开启的插件（它们由常驻开启保持开启，不算由情景模式打开）与未安装成员。
     /// </summary>
@@ -1086,7 +1134,7 @@ internal sealed class MainWindow : Window
     /// 处于关闭状态时可直接开启，未被锁定时可自由开关。
     /// 管理（拖动排序）模式：整块条目作为拖放源与拖放目标，按住拖到另一条目上即可调整快捷方式顺序（立即保存）；此时开关仅作图形展示。
     /// </summary>
-    private void DrawFavoriteItem(PluginEntry p, bool busy, int index, bool manageMode)
+    private void DrawFavoriteItem(PluginEntry p, bool busy, int index, bool manageMode, bool emphasizeOn = true)
     {
         var locked = GroupPlanner.IsLockedOn(_config, p.InternalName, out var holders);
         var isOn = p.IsChecked;
@@ -1112,7 +1160,7 @@ internal sealed class MainWindow : Window
         var bg = new Vector4(1f, 1f, 1f, 0.06f);
         var borderColor = manageMode && chipHovered
             ? new Vector4(0.55f, 0.75f, 1f, 0.90f)
-            : isOn
+            : isOn && emphasizeOn
                 ? new Vector4(0.30f, 0.75f, 0.50f, 0.95f)
                 : new Vector4(1f, 1f, 1f, 0.10f);
         drawList.AddRectFilled(p0, p0 + size, ImGui.GetColorU32(bg), 6f);
@@ -1190,7 +1238,8 @@ internal sealed class MainWindow : Window
             try
             {
                 var changes = GroupPlanner.ManualToggle(_config, p.InternalName, target);
-                if (!_controller.TryApply(target ? $"开启快捷方式插件「{p.Name}」" : $"关闭快捷方式插件「{p.Name}」", changes, announceInChat: false))
+                var toggleSubject = emphasizeOn ? "快捷方式插件" : "插件";
+                if (!_controller.TryApply(target ? $"开启{toggleSubject}「{p.Name}」" : $"关闭{toggleSubject}「{p.Name}」", changes, announceInChat: false))
                     ShowNotice("上一项操作还在执行，请稍候");
             }
             catch (Exception ex)
