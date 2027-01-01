@@ -903,6 +903,9 @@ internal sealed class MainWindow : Window
         if (persistentEntries.Count > 0)
         {
             SameLineCentered(persistentRowTop, persistentTabHeight, 8f, 20f);
+            if (DrawPersistentRefreshIconButton())
+                RefreshPersistentPlugins();
+            SameLineCentered(persistentRowTop, persistentTabHeight, 6f, 20f);
             if (DrawPersistentManageIconButton(_persistentManageMode))
                 _persistentManageMode = !_persistentManageMode;
         }
@@ -1136,6 +1139,32 @@ internal sealed class MainWindow : Window
         }
 
         return list;
+    }
+
+    /// <summary>
+    /// 刷新常驻开启：先重新扫描插件状态，再把被卫月原生关闭（或状态已不一致）的常驻插件重新开启；
+    /// 已开启的常驻插件不产生变更，其他分组/快捷方式/未分组插件不受影响。
+    /// </summary>
+    private void RefreshPersistentPlugins()
+    {
+        _controller.Refresh();
+
+        var changes = CollectPersistentEntries()
+            .Where(p => !p.IsChecked)
+            .Select(p => new PluginChange(p.InternalName, true, "刷新常驻开启"))
+            .ToList();
+        if (changes.Count == 0)
+            return;
+
+        try
+        {
+            if (!_controller.TryApply($"刷新常驻开启（重新开启 {changes.Count} 个插件）", changes, announceInChat: false))
+                ShowNotice("上一项操作还在执行，请稍候");
+        }
+        catch (Exception ex)
+        {
+            ShowNotice(ex.Message);
+        }
     }
 
     /// <summary>
@@ -2746,6 +2775,53 @@ internal sealed class MainWindow : Window
         GroupPlanner.RenameGroup(_config, g.Id, trimmed);
         _config.Save();
         ResetRenameState();
+    }
+
+    /// <summary>
+    /// 常驻标题后的“刷新常驻开启”图标按钮：自绘环形刷新箭头，点击先重新扫描插件状态，
+    /// 再把被卫月原生关闭的常驻插件重新开启；悬停高亮并提示。
+    /// </summary>
+    private static bool DrawPersistentRefreshIconButton()
+    {
+        const float size = 20f;
+        var min = ImGui.GetCursorScreenPos();
+        var max = min + new Vector2(size, size);
+        var clicked = ImGui.InvisibleButton("##pmPersistentRefresh", new Vector2(size, size));
+        var hovered = ImGui.IsItemHovered();
+        if (hovered)
+            ImGui.SetTooltip("刷新常驻开启（重新开启被卫月原生关闭的插件）");
+
+        var drawList = ImGui.GetWindowDrawList();
+        if (hovered)
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 4f);
+
+        var color = ImGui.GetColorU32(hovered
+            ? new Vector4(0.98f, 0.86f, 0.58f, 1f)
+            : new Vector4(0.72f, 0.64f, 0.46f, 1f));
+
+        // 环形箭头：从右上方顺时针绕一圈，在左上方以箭头收尾。
+        var center = min + new Vector2(size * 0.5f, size * 0.5f);
+        const float radius = 4.9f;
+        const float startAngle = -MathF.PI * 0.35f;
+        const float sweep = 5.0f;
+        const int segments = 12;
+        var prev = center + new Vector2(MathF.Cos(startAngle), MathF.Sin(startAngle)) * radius;
+        for (var i = 1; i <= segments; i++)
+        {
+            var angle = startAngle + sweep * i / segments;
+            var cur = center + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * radius;
+            drawList.AddLine(prev, cur, color, 1.6f);
+            prev = cur;
+        }
+
+        var endAngle = startAngle + sweep;
+        var dir = new Vector2(MathF.Cos(endAngle), MathF.Sin(endAngle));
+        var tangent = new Vector2(-dir.Y, dir.X);
+        var tip = center + dir * radius;
+        drawList.AddLine(tip, tip - tangent * 3.2f + dir * 2.2f, color, 1.7f);
+        drawList.AddLine(tip, tip - tangent * 3.2f - dir * 2.2f, color, 1.7f);
+
+        return clicked;
     }
 
     /// <summary>
