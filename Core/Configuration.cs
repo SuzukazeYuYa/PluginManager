@@ -31,6 +31,18 @@ public sealed partial class Configuration
     public List<string> PersistentPlugins { get; set; } = new();
 
     /// <summary>
+    /// 是否在桌面上显示快捷悬浮图标：主界面关闭时出现，点击图标重新打开主界面。
+    /// 关闭后可通过 <c>/pmgr icon</c> 或配置重新打开。
+    /// </summary>
+    public bool ShowDesktopIcon { get; set; } = true;
+
+    /// <summary>悬浮图标左上角停留位置（ImGui 像素坐标）；负值表示尚未拖动过，使用默认位置。</summary>
+    public float DesktopIconX { get; set; } = -1f;
+
+    /// <summary>悬浮图标左上角停留位置（ImGui 像素坐标）；负值表示尚未拖动过，使用默认位置。</summary>
+    public float DesktopIconY { get; set; } = -1f;
+
+    /// <summary>
     /// 修正从磁盘读入的配置，保证后续逻辑依赖的不变量：Id 非空且唯一、名称非空、成员无空项且不重复、
     /// 互斥集合不带 Enabled、ActiveExclusiveId 必须指向存在的互斥集合；并兼容旧版配置（把已开启的旧常驻集合成员
     /// 并入全局常驻列表后丢弃常驻集合）。

@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>PluginManager</AssemblyName>
     <RootNamespace>PluginManager</RootNamespace>
-    <Version>1.1.0.5</Version>
+    <Version>1.1.0.6</Version>
     <Copyright>MuAi</Copyright>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -29,6 +29,8 @@
     <None Include="PluginManager.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- 列表图标：开发/本地插件读取 <dll 目录>\images\icon.png；IconUrl 源图只保留仓库 docs\icon.png 一份（512×512 正方形） -->
     <None Include="docs\icon.png" Link="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 桌面悬浮图标：透明底、只保留齿轮主体；运行时按 <dll 目录>\images\desktop-icon.png 读取 -->
+    <None Include="docs\desktop-icon.png" Link="images\desktop-icon.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

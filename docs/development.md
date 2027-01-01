@@ -63,7 +63,7 @@
 ```
 PluginManager.csproj        插件本体（Microsoft.NET.Sdk，直接引用运行时 Dalamud.dll / Dalamud.Bindings.ImGui.dll，Private=false）
 PluginManager.json          插件清单（InternalName=PluginManager，API 15）
-Plugin.cs                   IDalamudPlugin 入口：命令 /pmgr、窗口注册
+Plugin.cs                   IDalamudPlugin 入口：窗口注册、命令 /pmgr（含 /pmgr icon 子命令）、悬浮图标显隐同步与图标纹理加载
 Configuration.cs            Core.Configuration 的 Dalamud 对接部分（IPluginConfiguration + Save）
 Core\                       纯逻辑，不引用 Dalamud，测试工程直接编译这部分
   GroupType.cs              情景模式（互斥）类型；保留 Persistent 枚举值仅用于兼容读取旧配置做迁移
@@ -79,8 +79,8 @@ Runtime\                    与 Dalamud 对接
   DalamudBridge.cs          反射解析内部服务与成员、扫描、幂等应用单条 PluginChange、图标查询
   PluginManagerController.cs 快照缓存、配置保存、后台串行执行队列、操作日志、聊天摘要、图标入口
 UI\MainWindow.cs            ImGui 窗口（标题「插件管理器」）：页签区（快捷操作 / 插件列表 / 情景模式）+ 底部统计行（首页右下角含「插件安装器」按钮）；快捷操作（情景模式按钮排；常驻：全局唯一卡片列表、无开关、标题后垃圾桶图标进入管理显示红叉移除；快捷方式：图标+名称+图形滑块、可拖动排序）/ 插件列表（冻结表头、「插件 / 状态」两列可拖动列宽；原生风格条目：图标+名称/版本/来源+作者/简介，右侧靠右的滑块开关+合集管理弹窗（常驻/情景模式/快捷方式））/ 情景模式（顶部工具条 + 紧凑列表行：名称高亮 | 插件数 | 行内开关按钮 + 详情面板）
-Tests\CoreTests\            GroupPlanner 控制台单元测试（130 个断言）
-```
+UI\DesktopIconWindow.cs     桌面悬浮图标：透明无边框窗口（NoBackground + NoTitleBar），只画 images\desktop-icon.png；左键单击打开主界面、按住拖动并持久化位置（DesktopIconX/Y）、右键菜单（打开主界面 / 隐藏悬浮图标 / 恢复默认位置）；主界面关闭后由 Plugin.OnDraw 每帧重新打开
+Tests\CoreTests\            GroupPlanner 控制台单元测试（130 个断言）```
 
 ## 4. 线程与数据流
 
@@ -150,6 +150,7 @@ dotnet run --project Tests\CoreTests -c Release
 13. 快捷方式固定宽度与名称缩写：所有快捷方式条目等宽（名称栏 8 个汉字宽）；不超过 8 个汉字的中文名和短英文名完整显示；超过 8 个汉字的中文名以省略号截断、悬停看全名；超过宽度的英文名显示为首字母缩写并用 `.` 分隔（如 AutoRetainer→A.R、SomethingLongName→S.L.N、auto_retainer_plus→A.R.P、RotationSolverReborn→R.S.R；常驻条目同名规则一致），悬停看全名；调整界面字体缩放后宽度随字体等比变化。
 14. 旧版配置迁移：用旧版本（≤1.0.0.13）保存过含「已开启常驻集合」的配置，升级到本版后打开：旧已开启常驻集合里的插件出现在快捷操作页「常驻」区且保持开启/锁定，旧常驻集合不再出现，情景模式页与原有情景、快捷方式保持正常；未开启的旧常驻集合不会变成常驻。
 15. 状态列情景文本与外链按钮：某插件同时属于多个情景模式时，插件列表「状态」列只显示一处「情景·」前缀，名称用顿号 `、` 连成一个文本（如 `情景·深层迷宫、生产采集、新月岛`）；列宽较窄时文本以省略号截断，悬停显示完整文本；为快捷方式/常驻的插件状态列同时显示金色「常驻」标签与合并后的情景文本。快捷方式与常驻条目的名称与开关（或右端）之间均有外链按钮：点击能打开该插件的设置界面（有设置时）或主页（无设置时）；未加载或无界面的插件点击后静默无动作（不向聊天栏输出任何提示）；快捷方式拖动排序模式下外链压暗不可点、不干扰拖拽；主页窗口宽度仍锁死并保持左右对称（默认字体下单条目 240px，锁定宽度 1000px）；其他两个页签窗口可自由拖动改变宽高，切回主页自动恢复固定宽度与内容高度。
+16. 桌面悬浮图标（1.1.0.6 起）：插件加载后（主界面尚未打开）屏幕右上角出现一枚透明底齿轮图标，图标周围没有底色与边框；左键单击 → 主界面打开、图标随即消失；点主界面关闭按钮或再执行 `/pmgr` → 主界面关闭后图标自动重新出现；按住图标拖动 → 图标跟随鼠标移动，松手后位置写入配置（`DesktopIconX/Y`，重载插件与重启游戏后仍在同一位置）；位移超过 4px 视为拖动、不触发打开主界面；右键图标 → 菜单「打开插件管理器 / 隐藏悬浮图标 / 恢复默认位置」可用，点「隐藏悬浮图标」后图标消失且 `ShowDesktopIcon=false`，执行 `/pmgr icon` 可重新显示；把 `images\desktop-icon.png` 临时改名后图标位置显示金色占位圆点（不崩溃、仍可点开主界面）。
 
 ## 8. Dalamud 更新后的排查
 
@@ -170,8 +171,9 @@ ilspycmd -t Dalamud.Plugin.Internal.Types.LocalPlugin $dll | Select-String "publ
 - 提交习惯：功能/修复提交用中文说明改动；发版时单独提交版本号变更，格式 `版本：x.y.z.w，…`（若该版本同时改了清单描述等，一并放入该提交，参考 WorldGrouping 仓库历史）。
 - 版本号必须四处一致：`PluginManager.csproj` 的 `<Version>`、`PluginManager.json` 的 `AssemblyVersion`、`pluginmaster.json` 条目的 `AssemblyVersion`、`dist\PluginManager\<版本>\` 目录名及包内清单；`package-release.ps1` 会校验 dll 与清单版本。
 - 图标：仓库只保留 `docs/icon.png`（512×512 正方形 PNG，`IconUrl` 指它）；csproj 以 `<None Include="docs\icon.png" Link="images\icon.png" CopyToOutputDirectory="PreserveNewest" />` 复制到 `bin\Release\images\icon.png`，开发/本地插件由此读取列表图标，发布仓库 `assets/PluginManager/icon.png` 为同一份图。
+- 桌面悬浮图标：`docs\desktop-icon.png`（512×512，透明底、只有齿轮主体，由图标母版裁出）；csproj 同样以 `<None>` 链接到 `images\desktop-icon.png`，运行时按 `<dll 目录>\images\desktop-icon.png` 用 `ITextureProvider.GetFromFileAbsolute` 加载，不做缓存下载。
 - 发布到 MuAi 卫月第三方仓库（`D:\Projects\Dalamud\MuAi`，`pluginmaster.json` 为库链 `https://raw.githubusercontent.com/SuzukazeYuYa/MuAi/main/pluginmaster.json`）：
-  1. 构建 Release（`dotnet build PluginManager.csproj -c Release`），确认 `bin\Release` 含 `PluginManager.dll`、`PluginManager.deps.json`、`PluginManager.json`、`images\icon.png`。
+  1. 构建 Release（`dotnet build PluginManager.csproj -c Release`），确认 `bin\Release` 含 `PluginManager.dll`、`PluginManager.deps.json`、`PluginManager.json`、`images\icon.png`、`images\desktop-icon.png`。
   2. 打包 `MuAi\dist\PluginManager\<版本>\PluginManager.zip`（内容即上述文件）+ `SHA256SUMS.txt`（`<sha256>  PluginManager.zip`）+ `BUILDINFO.json`（`plugin / version / builtAt / sourceCommit / package / packageSha256 / dllSha256`）。`scripts\package-release.ps1` 的 `$plugins` 已含 `PluginManager`（整表跑会重打所有插件，仅发本插件时按脚本同样步骤单独打包，避免动到其他插件的历史 dist）。
   3. 复制 `docs\icon.png` → `MuAi\assets\PluginManager\icon.png`；写 `MuAi\docs\更新说明-PluginManager-<版本>.md`；更新 `MuAi\README.md` 插件表。
   4. 在 MuAi 提交上述文件（消息如 `PluginManager <版本>：…`），取得该提交完整哈希；再修改 `pluginmaster.json` 的 `IconUrl / DownloadLinkInstall / DownloadLinkUpdate` 为 `https://raw.githubusercontent.com/SuzukazeYuYa/MuAi/<完整哈希>/...`（**固定 commit 直链**，不要用 branch），`LastUpdate` 用当前 Unix 秒、`Changelog` 写本版摘要；单独提交 `pluginmaster：PluginManager <版本> 指向本次发布提交`。
