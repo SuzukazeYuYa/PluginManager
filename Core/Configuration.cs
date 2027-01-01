@@ -10,7 +10,7 @@ namespace PluginManager.Core;
 /// </summary>
 public sealed partial class Configuration
 {
-    public int Version { get; set; } = 2;
+    public int Version { get; set; } = 3;
 
     /// <summary>全部集合（仅情景模式/互斥集合；常驻已改为全局唯一的常驻插件列表）。</summary>
     public List<PluginGroup> Groups { get; set; } = new();
@@ -41,6 +41,12 @@ public sealed partial class Configuration
 
     /// <summary>悬浮图标左上角停留位置（ImGui 像素坐标）；负值表示尚未拖动过，使用默认位置。</summary>
     public float DesktopIconY { get; set; } = -1f;
+
+    /// <summary>悬浮图标显示边长（100% UI 缩放下的像素，界面层限制在 28–112），可在右键菜单里实时调节。</summary>
+    public float DesktopIconSize { get; set; } = 56f;
+
+    /// <summary>是否锁定悬浮图标位置：锁定后按住图标不能再拖动，但仍可左键点击打开主界面。</summary>
+    public bool DesktopIconLocked { get; set; }
 
     /// <summary>
     /// 修正从磁盘读入的配置，保证后续逻辑依赖的不变量：Id 非空且唯一、名称非空、成员无空项且不重复、

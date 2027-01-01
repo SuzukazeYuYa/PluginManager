@@ -12,12 +12,19 @@ namespace PluginManager.UI;
 /// <summary>
 /// 桌面悬浮图标（悬浮窗）：无标题栏、无背景的透明小窗口，只绘制一枚齿轮图标（images\desktop-icon.png，周围透明）。
 /// 交互：左键单击打开主界面（随后自动隐藏，主界面关闭后由 <see cref="Plugin"/> 每帧重新显示本窗口）；
-/// 按住左键拖动移动位置，位置写入配置；右键弹出「打开插件管理器 / 隐藏悬浮图标 / 恢复默认位置」。
+/// 按住左键拖动移动位置，位置写入配置（右键菜单勾选「锁定位置」后禁止拖动）；右键弹出菜单「打开插件管理器 / 隐藏悬浮图标 / 图标大小滑块 / 重置大小 / 锁定位置 / 恢复默认位置」。
 /// </summary>
 internal sealed class DesktopIconWindow : Window
 {
-    /// <summary>图标在 100% UI 缩放下的显示边长（像素）。</summary>
-    private const float BaseIconSize = 56f;
+    /// <summary>图标在 100% UI 缩放下的默认显示边长（像素）。</summary>
+    private const float DefaultIconSizePx = 56f;
+
+    /// <summary>右键滑块可调的图标边长范围（100% UI 缩放下的像素）。</summary>
+    private const float MinIconSizePx = 28f;
+    private const float MaxIconSizePx = 112f;
+
+    /// <summary>右键菜单里大小滑块的宽度（ImGui 像素）。</summary>
+    private const float SizeSliderWidthPx = 160f;
 
     /// <summary>按下后位移超过该距离（像素，未缩放）即视为拖动，不再当作点击。</summary>
     private const float ClickSlopPx = 4f;
@@ -36,7 +43,13 @@ internal sealed class DesktopIconWindow : Window
     private bool _dragMoved;
     private Vector2 _dragStartMouse;
     private Vector2 _dragStartWindowPos;
+
+    /// <summary>当前窗口的完整像素尺寸（图标 + 两侧内边距）；未初始化时为 null。</summary>
     private Vector2? _appliedSizePx;
+    private bool _savePending;
+
+    /// <summary>OnOpen 时拿不到有效屏幕尺寸，改为在进入 Draw 后（屏幕尺寸必然有效）再落位。</summary>
+    private bool _pendingPositionOnDraw;
 
     public DesktopIconWindow(Configuration config, ISharedImmediateTexture? iconTexture, Action openMain)
         : base("###MuAiPluginManagerDesktopIcon")
@@ -64,23 +77,64 @@ internal sealed class DesktopIconWindow : Window
 
     private static float WindowScale => MathF.Max(0.01f, ImGuiHelpers.GlobalScale);
 
+    /// <summary>当前生效的图标边长（100% UI 缩放下的像素），兼容旧配置的 0 值并夹在可调范围内。</summary>
+    private float IconSizePx
+    {
+        get
+        {
+            var configured = _config.DesktopIconSize > 0f ? _config.DesktopIconSize : DefaultIconSizePx;
+            return Math.Clamp(configured, MinIconSizePx, MaxIconSizePx);
+        }
+    }
+
+    private Vector2 CurrentWindowSizePx => _appliedSizePx ?? ComputeWindowSizePx(WindowScale);
+
     public override void OnOpen()
     {
         _dragging = false;
         _dragMoved = false;
-        ApplyMetrics();
-        ApplyStoredPosition();
+        UpdateWindowSize();
+
+        // Position 的语义是 ImGui 像素坐标（Dalamud 传给 ImGui.SetNextWindowPos 时不再乘 GlobalScale）；
+        // 如果 OnOpen 阶段屏幕尺寸还不可用，则在进入 Draw 后的第一帧再定位。
+        _pendingPositionOnDraw = !TryApplyStoredPosition();
+    }
+
+    public override void OnClose()
+    {
+        FlushPendingSave();
     }
 
     public override void Draw()
     {
-        ApplyMetrics();
-
         var scale = WindowScale;
+
+        if (_pendingPositionOnDraw)
+        {
+            _pendingPositionOnDraw = false;
+            MoveToStoredPosition(scale);
+        }
+
+        if (UpdateWindowSize())
+        {
+            // 图标尺寸变化后，若窗口顶到了屏幕边缘，把位置收回可见范围（左上角为锚点，向右下扩展），随大小一起保存。
+            var windowPos = ImGui.GetWindowPos();
+            var clamped = ClampToScreen(windowPos);
+            if (MathF.Abs(clamped.X - windowPos.X) > 0.01f || MathF.Abs(clamped.Y - windowPos.Y) > 0.01f)
+            {
+                ImGui.SetWindowPos(clamped);
+                Position = clamped;
+                PositionCondition = ImGuiCond.Appearing;
+                _config.DesktopIconX = clamped.X;
+                _config.DesktopIconY = clamped.Y;
+                _savePending = true;
+            }
+        }
+
         var contentSize = ImGui.GetContentRegionAvail();
         var iconSize = MathF.Max(8f, MathF.Min(contentSize.X, contentSize.Y));
 
-        // 图标按钮铺满内容区：内容区尺寸 = 图标尺寸 + 两侧窗口内边距（窗口尺寸在 ApplyMetrics 中据此计算）。
+        // 图标按钮铺满内容区：内容区尺寸 = 图标尺寸 + 两侧窗口内边距（窗口尺寸在 UpdateWindowSize 中据此计算）。
         var iconMin = ImGui.GetCursorScreenPos();
         var iconMax = iconMin + new Vector2(iconSize);
         ImGui.InvisibleButton("##PM_DESKTOP_ICON", new Vector2(iconSize));
@@ -134,7 +188,8 @@ internal sealed class DesktopIconWindow : Window
             if (!_dragMoved && delta.LengthSquared() > ClickSlopPx * ClickSlopPx * scale * scale)
                 _dragMoved = true;
 
-            if (_dragMoved)
+            // 锁定位置后仍然记录“发生过拖动”，这样松手时不会误触发打开主界面，但窗口不再跟随鼠标移动。
+            if (_dragMoved && !_config.DesktopIconLocked)
                 ImGui.SetWindowPos(_dragStartWindowPos + delta);
         }
 
@@ -145,7 +200,8 @@ internal sealed class DesktopIconWindow : Window
         if (_dragMoved)
         {
             _dragMoved = false;
-            SavePosition(ImGui.GetWindowPos(), scale);
+            if (!_config.DesktopIconLocked)
+                SavePosition(ImGui.GetWindowPos());
             return;
         }
 
@@ -158,7 +214,10 @@ internal sealed class DesktopIconWindow : Window
             ImGui.OpenPopup(ContextMenuId);
 
         if (!ImGui.BeginPopup(ContextMenuId))
+        {
+            FlushPendingSave();
             return;
+        }
 
         if (ImGui.MenuItem("打开插件管理器"))
             _openMain();
@@ -167,10 +226,41 @@ internal sealed class DesktopIconWindow : Window
         {
             _config.ShowDesktopIcon = false;
             _config.Save();
+            _savePending = false;
             IsOpen = false;
         }
 
         ImGui.Separator();
+
+        // 图标大小：滑块拖动时实时生效，松手（或菜单关闭）时才落盘，避免拖动过程中每帧写配置文件。
+        ImGui.TextUnformatted("图标大小");
+        var size = MathF.Round(IconSizePx);
+        ImGui.SetNextItemWidth(SizeSliderWidthPx * WindowScale);
+        if (ImGui.SliderFloat("##PM_DESKTOP_ICON_SIZE", ref size, MinIconSizePx, MaxIconSizePx, "%.0f px"))
+        {
+            _config.DesktopIconSize = size;
+            _savePending = true;
+        }
+
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            FlushPendingSave();
+
+        if (ImGui.MenuItem("重置为默认大小"))
+        {
+            _config.DesktopIconSize = DefaultIconSizePx;
+            _config.Save();
+            _savePending = false;
+        }
+
+        ImGui.Separator();
+
+        var locked = _config.DesktopIconLocked;
+        if (ImGui.MenuItem("锁定位置", ref locked))
+        {
+            _config.DesktopIconLocked = locked;
+            _config.Save();
+            _savePending = false;
+        }
 
         if (ImGui.MenuItem("恢复默认位置"))
             ResetPosition();
@@ -186,32 +276,51 @@ internal sealed class DesktopIconWindow : Window
         return _iconTexture.TryGetWrap(out var wrap, out _) ? wrap : null;
     }
 
-    /// <summary>窗口尺寸 = 图标尺寸 + 两侧窗口内边距，保证内容区正好等于图标区域（UI 缩放变化时同步重算）。</summary>
-    private void ApplyMetrics()
+    private Vector2 ComputeWindowSizePx(float scale)
+    {
+        var padding = ImGui.GetStyle().WindowPadding;
+        var iconSize = IconSizePx;
+        return new Vector2(
+            iconSize * scale + padding.X * 2f,
+            iconSize * scale + padding.Y * 2f);
+    }
+
+    /// <summary>窗口尺寸 = 图标尺寸 + 两侧窗口内边距，保证内容区正好等于图标区域（UI 缩放或图标大小变化时同步重算）。</summary>
+    private bool UpdateWindowSize()
     {
         var scale = WindowScale;
-        var padding = ImGui.GetStyle().WindowPadding;
-        var desiredPx = new Vector2(
-            BaseIconSize * scale + padding.X * 2f,
-            BaseIconSize * scale + padding.Y * 2f);
+        var desiredPx = ComputeWindowSizePx(scale);
 
         if (Size != null && _appliedSizePx.HasValue &&
             MathF.Abs(_appliedSizePx.Value.X - desiredPx.X) < 0.5f &&
             MathF.Abs(_appliedSizePx.Value.Y - desiredPx.Y) < 0.5f)
         {
-            return;
+            return false;
         }
 
         _appliedSizePx = desiredPx;
         Size = desiredPx / scale;
         SizeCondition = ImGuiCond.Always;
+        return true;
     }
 
-    /// <summary>应用配置里记住的位置（没有记录时落到屏幕右上角），只在该窗口出现的那一帧生效，避免覆盖拖动结果。</summary>
-    private void ApplyStoredPosition()
+    /// <summary>尝试在 OnOpen 阶段直接给出窗口位置；屏幕尺寸还不可用时返回 false，留待 Draw 里补做。</summary>
+    private bool TryApplyStoredPosition()
     {
-        var scale = WindowScale;
-        Position = ClampToScreen(ResolvePositionPx(scale), scale) / scale;
+        var display = GetDisplaySizePx();
+        if (display.X < 16f || display.Y < 16f)
+            return false;
+
+        Position = ClampToScreen(ResolvePositionPx(WindowScale));
+        PositionCondition = ImGuiCond.Appearing;
+        return true;
+    }
+
+    private void MoveToStoredPosition(float scale)
+    {
+        var target = ClampToScreen(ResolvePositionPx(scale));
+        ImGui.SetWindowPos(target);
+        Position = target;
         PositionCondition = ImGuiCond.Appearing;
     }
 
@@ -220,25 +329,38 @@ internal sealed class DesktopIconWindow : Window
         if (_config.DesktopIconX >= 0f && _config.DesktopIconY >= 0f)
             return new Vector2(_config.DesktopIconX, _config.DesktopIconY);
 
-        var display = ImGui.GetIO().DisplaySize;
+        var display = GetDisplaySizePx();
         return new Vector2(
-            display.X - (DefaultMarginRight + BaseIconSize) * scale,
+            display.X - (DefaultMarginRight + IconSizePx) * scale,
             DefaultMarginTop * scale);
     }
 
-    /// <summary>把图标位置限制在屏幕可见范围内（分辨率变化后不会跑到屏幕外）。</summary>
-    private Vector2 ClampToScreen(Vector2 positionPx, float scale)
+    /// <summary>ImGui 可用的屏幕像素尺寸；极少数阶段 DisplaySize 尚未就绪时退回主视口尺寸。</summary>
+    private static Vector2 GetDisplaySizePx()
     {
         var display = ImGui.GetIO().DisplaySize;
-        var sizePx = new Vector2(BaseIconSize * scale + 8f);
+        if (display.X >= 16f && display.Y >= 16f)
+            return display;
+
+        return ImGui.GetMainViewport().Size;
+    }
+
+    /// <summary>把图标位置限制在屏幕可见范围内（分辨率变化或图标调大后不会跑到屏幕外）。</summary>
+    private Vector2 ClampToScreen(Vector2 positionPx)
+    {
+        var display = GetDisplaySizePx();
+        var sizePx = CurrentWindowSizePx;
         return new Vector2(
             Math.Clamp(positionPx.X, 0f, MathF.Max(0f, display.X - sizePx.X)),
             Math.Clamp(positionPx.Y, 0f, MathF.Max(0f, display.Y - sizePx.Y)));
     }
 
-    private void SavePosition(Vector2 windowPos, float scale)
+    private void SavePosition(Vector2 windowPos)
     {
-        var positionPx = ClampToScreen(windowPos * scale, scale);
+        var positionPx = ClampToScreen(windowPos);
+        Position = positionPx;
+        PositionCondition = ImGuiCond.Appearing;
+
         if (MathF.Abs(positionPx.X - _config.DesktopIconX) < 0.5f &&
             MathF.Abs(positionPx.Y - _config.DesktopIconY) < 0.5f)
         {
@@ -248,6 +370,7 @@ internal sealed class DesktopIconWindow : Window
         _config.DesktopIconX = positionPx.X;
         _config.DesktopIconY = positionPx.Y;
         _config.Save();
+        _savePending = false;
     }
 
     private void ResetPosition()
@@ -255,9 +378,20 @@ internal sealed class DesktopIconWindow : Window
         _config.DesktopIconX = -1f;
         _config.DesktopIconY = -1f;
         _config.Save();
+        _savePending = false;
 
-        var scale = WindowScale;
-        Position = ClampToScreen(ResolvePositionPx(scale), scale) / scale;
-        PositionCondition = ImGuiCond.Always;
+        var target = ClampToScreen(ResolvePositionPx(WindowScale));
+        ImGui.SetWindowPos(target);
+        Position = target;
+        PositionCondition = ImGuiCond.Appearing;
+    }
+
+    private void FlushPendingSave()
+    {
+        if (!_savePending)
+            return;
+
+        _savePending = false;
+        _config.Save();
     }
 }

@@ -663,7 +663,7 @@ internal sealed class MainWindow : Window
         var scenarioTabHeight = DrawSectionTitleTab("情景模式", Accent);
         // 与快捷方式一致：标题旁的排序图标进入/退出拖动排序模式；拖动情景按钮可调整首页与情景模式页的顺序。
         SameLineCentered(scenarioRowTop, scenarioTabHeight, 8f, 20f);
-        if (DrawFavoriteManageIconButton(_scenarioManageMode, "##pmScenarioManage"))
+        if (DrawFavoriteManageIconButton(_scenarioManageMode, "##pmScenarioManage", Accent))
         {
             _scenarioManageMode = !_scenarioManageMode;
             _dragScenarioIndex = -1;
@@ -678,6 +678,10 @@ internal sealed class MainWindow : Window
             _scenarioManageMode = false;
             _dragScenarioIndex = -1;
         }
+
+        // 分组标题下方一行简短的功能说明。
+        ImGui.TextColored(Gray, "同一时间只启用一个情景，切换时自动开关各情景独有插件。");
+        ImGui.Spacing();
 
         // 标题下方居中显示「所有情景模式」标签。
         const string allScenariosLabel = "所有情景模式";
@@ -834,6 +838,8 @@ internal sealed class MainWindow : Window
         }
 
         ImGui.Spacing();
+        ImGui.TextColored(Gray, "始终开启且优先级最高，不会因情景切换或手动关闭而关闭。");
+        ImGui.Spacing();
 
         if (persistentEntries.Count > 0)
         {
@@ -869,6 +875,8 @@ internal sealed class MainWindow : Window
             }
 
             ImGui.Spacing();
+            ImGui.TextColored(Gray, "常用插件的独立快捷开关，不受情景切换影响。");
+            ImGui.Spacing();
 
             // 快捷方式条目：固定 4 列网格，4 个条目 + 3 个间距正好等于内容区宽度（与情景 7 列、常驻 5 列左右边缘对齐）。
             var itemWidth = FavoriteItemWidth();
@@ -895,6 +903,8 @@ internal sealed class MainWindow : Window
         {
             DrawQuickSectionDivider(quickContentLeftX);
             DrawSectionTitleTab("其他开启", Teal);
+            ImGui.Spacing();
+            ImGui.TextColored(Gray, "未归入情景模式、常驻开启或快捷方式的已开启插件。");
             ImGui.Spacing();
 
             // 外观与尺寸与快捷方式条目一致（3 列、同宽 240px）；这些条目固定是已开启状态，不使用绿色强调边框。
@@ -2690,9 +2700,10 @@ internal sealed class MainWindow : Window
 
     /// <summary>
     /// 快捷方式标题后的“管理快捷方式（拖动排序）”图标按钮：自绘上下双箭头（不依赖字体是否含符号字形），
-    /// 点击进入/退出拖动排序模式；激活时用快捷方式粉色高亮底板 + 亮色图标表示正在管理中，悬停高亮并提示。
+    /// 点击进入/退出拖动排序模式；激活时用对应主题色高亮底板 + 亮色图标表示正在管理中，悬停高亮并提示。
+    /// 未传 <paramref name="themeColor"/> 时沿用快捷方式的粉色；情景模式标题后的同款按钮传入标题文字色，使其与标题同色。
     /// </summary>
-    private static bool DrawFavoriteManageIconButton(bool active, string id = "##pmFavManage")
+    private static bool DrawFavoriteManageIconButton(bool active, string id = "##pmFavManage", Vector4? themeColor = null)
     {
         const float size = 20f;
         var min = ImGui.GetCursorScreenPos();
@@ -2701,21 +2712,40 @@ internal sealed class MainWindow : Window
         var hovered = ImGui.IsItemHovered();
 
         var drawList = ImGui.GetWindowDrawList();
+        Vector4 normalColor, hoverColor, activeColor, activeFillColor, activeBorderColor;
+        if (themeColor.HasValue)
+        {
+            var theme = themeColor.Value;
+            normalColor = theme;
+            hoverColor = new Vector4(
+                MathF.Min(1f, theme.X + 0.15f),
+                MathF.Min(1f, theme.Y + 0.10f),
+                MathF.Min(1f, theme.Z + 0.05f),
+                1f);
+            activeColor = hoverColor;
+            activeFillColor = new Vector4(theme.X, theme.Y, theme.Z, 0.22f);
+            activeBorderColor = new Vector4(theme.X, theme.Y, theme.Z, 0.70f);
+        }
+        else
+        {
+            normalColor = new Vector4(0.72f, 0.60f, 0.66f, 1f);
+            hoverColor = new Vector4(0.98f, 0.82f, 0.88f, 1f);
+            activeColor = new Vector4(1f, 0.80f, 0.86f, 1f);
+            activeFillColor = new Vector4(0.98f, 0.66f, 0.74f, 0.22f);
+            activeBorderColor = new Vector4(0.98f, 0.66f, 0.74f, 0.70f);
+        }
+
         if (active)
         {
-            drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(0.98f, 0.66f, 0.74f, 0.22f)), 4f);
-            drawList.AddRect(min, max, ImGui.GetColorU32(new Vector4(0.98f, 0.66f, 0.74f, 0.70f)), 4f);
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(activeFillColor), 4f);
+            drawList.AddRect(min, max, ImGui.GetColorU32(activeBorderColor), 4f);
         }
         else if (hovered)
         {
             drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 4f);
         }
 
-        var color = ImGui.GetColorU32(active
-            ? new Vector4(1f, 0.80f, 0.86f, 1f)
-            : hovered
-                ? new Vector4(0.98f, 0.82f, 0.88f, 1f)
-                : new Vector4(0.72f, 0.60f, 0.66f, 1f));
+        var color = ImGui.GetColorU32(active ? activeColor : hovered ? hoverColor : normalColor);
 
         // 上下双箭头（排序/拖动）：左箭头向上、右箭头向下。
         var upX = min.X + 7f;

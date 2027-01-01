@@ -36,6 +36,7 @@ public sealed class Plugin : IDalamudPlugin
         _config = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
         _config.Initialize(pluginInterface);
         _config.Normalize();
+        MigrateLegacyDesktopIconPosition();
 
         var controller = new PluginManagerController(pluginInterface, _config, log);
         controller.Refresh();
@@ -70,6 +71,25 @@ public sealed class Plugin : IDalamudPlugin
         _pluginInterface.UiBuilder.OpenConfigUi -= OpenWindow;
         _commands.RemoveHandler(CommandName);
         _windows.RemoveAllWindows();
+    }
+
+    /// <summary>
+    /// 1.1.0.6 的悬浮图标位置按错误单位换算，可能把默认落点写成 (0,0) 导致图标停在屏幕左上角；
+    /// 配置版本低于 3 时把这一组旧的 (0,0) 视为未设置，重新落回默认的屏幕右上角。
+    /// </summary>
+    private void MigrateLegacyDesktopIconPosition()
+    {
+        if (_config.Version >= 3)
+            return;
+
+        _config.Version = 3;
+        if (_config.DesktopIconX == 0f && _config.DesktopIconY == 0f)
+        {
+            _config.DesktopIconX = -1f;
+            _config.DesktopIconY = -1f;
+        }
+
+        _config.Save();
     }
 
     /// <summary>每帧先同步悬浮图标显隐，再统一绘制窗口：主界面打开时收起图标，主界面关闭后自动回到图标。</summary>
