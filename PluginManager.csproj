@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>PluginManager</AssemblyName>
     <RootNamespace>PluginManager</RootNamespace>
-    <Version>1.1.0.9</Version>
+    <Version>1.1.0.10</Version>
     <Copyright>MuAi</Copyright>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -31,6 +31,8 @@
     <None Include="docs\icon.png" Link="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
     <!-- 桌面悬浮图标：透明底、只保留齿轮主体；运行时按 <dll 目录>\images\desktop-icon.png 读取 -->
     <None Include="docs\desktop-icon.png" Link="images\desktop-icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 快捷方式管理模式按钮的小齿轮图标：透明底白色齿轮，运行时着色绘制 -->
+    <None Include="docs\manage-gear.png" Link="images\manage-gear.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -16,6 +16,7 @@ public sealed class Plugin : IDalamudPlugin
     private const string CommandName = "/pmgr";
     private const string IconSubCommand = "icon";
     private const string DesktopIconRelativePath = @"images\desktop-icon.png";
+    private const string ManageGearRelativePath = @"images\manage-gear.png";
 
     private readonly IDalamudPluginInterface _pluginInterface;
     private readonly ICommandManager _commands;
@@ -41,12 +42,16 @@ public sealed class Plugin : IDalamudPlugin
         var controller = new PluginManagerController(pluginInterface, _config, log);
         controller.Refresh();
 
-        _window = new MainWindow(_config, controller, () => _commands.ProcessCommand("/xlplugins"));
+        _window = new MainWindow(
+            _config,
+            controller,
+            () => _commands.ProcessCommand("/xlplugins"),
+            LoadTexture(pluginInterface, textures, log, ManageGearRelativePath, "快捷方式管理图标"));
         _windows.AddWindow(_window);
 
         _desktopIcon = new DesktopIconWindow(
             _config,
-            LoadDesktopIconTexture(pluginInterface, textures, log),
+            LoadTexture(pluginInterface, textures, log, DesktopIconRelativePath, "桌面悬浮图标"),
             OpenWindow,
             () => _commands.ProcessCommand("/xlplugins"));
         _windows.AddWindow(_desktopIcon);
@@ -110,20 +115,22 @@ public sealed class Plugin : IDalamudPlugin
             _desktopIcon.IsOpen = shouldShow;
     }
 
-    /// <summary>读取插件目录下的悬浮图标（透明底齿轮），文件缺失或加载失败时返回 null，窗口内回退为占位圆点。</summary>
-    private static ISharedImmediateTexture? LoadDesktopIconTexture(
+    /// <summary>读取插件目录下的透明底图标文件，文件缺失或加载失败时返回 null。</summary>
+    private static ISharedImmediateTexture? LoadTexture(
         IDalamudPluginInterface pluginInterface,
         ITextureProvider textures,
-        IPluginLog log)
+        IPluginLog log,
+        string relativePath,
+        string displayName)
     {
         var directory = pluginInterface.AssemblyLocation.DirectoryName;
         if (string.IsNullOrEmpty(directory))
             return null;
 
-        var iconPath = Path.Combine(directory, DesktopIconRelativePath);
+        var iconPath = Path.Combine(directory, relativePath);
         if (!File.Exists(iconPath))
         {
-            log.Warning("[PluginManager] 未找到桌面悬浮图标：{Path}", iconPath);
+            log.Warning("[PluginManager] 未找到{DisplayName}：{Path}", displayName, iconPath);
             return null;
         }
 
@@ -133,7 +140,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         catch (Exception ex)
         {
-            log.Warning(ex, "[PluginManager] 桌面悬浮图标加载失败：{Path}", iconPath);
+            log.Warning(ex, "[PluginManager] {DisplayName}加载失败：{Path}", displayName, iconPath);
             return null;
         }
     }

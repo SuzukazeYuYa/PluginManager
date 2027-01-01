@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Textures;
+using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using PluginManager.Core;
@@ -65,6 +67,7 @@ internal sealed class MainWindow : Window
     private readonly Configuration _config;
     private readonly PluginManagerController _controller;
     private readonly Action _openPluginInstaller;
+    private readonly ISharedImmediateTexture? _manageGearTexture;
 
     // ---- 插件列表页 ----
     private string _search = string.Empty;
@@ -144,12 +147,17 @@ internal sealed class MainWindow : Window
     private List<bool> _importChecked = new();
     private string? _importError;
 
-    public MainWindow(Configuration config, PluginManagerController controller, Action openPluginInstaller)
+    public MainWindow(
+        Configuration config,
+        PluginManagerController controller,
+        Action openPluginInstaller,
+        ISharedImmediateTexture? manageGearTexture = null)
         : base("插件管理器###MuAiPluginManagerMain")
     {
         _config = config;
         _controller = controller;
         _openPluginInstaller = openPluginInstaller;
+        _manageGearTexture = manageGearTexture;
 
         // 默认/最小尺寸在首次绘制时按实际字体与快捷操作内容动态计算（见 ApplyInitialWindowMetrics / UpdateQuickTabMinHeight）。
         // 初始按主页模式处理：不可拖动（NoResize），尺寸锁定，随后由首页内容动态决定高度。
@@ -736,8 +744,7 @@ internal sealed class MainWindow : Window
         var scenarioTabHeight = DrawSectionTitleTab("情景模式", Accent);
         // 与快捷方式一致：标题旁的排序图标进入/退出拖动排序模式；拖动情景按钮可调整首页与情景模式页的顺序。
         SameLineCentered(scenarioRowTop, scenarioTabHeight, 8f, 20f);
-        if (DrawFavoriteManageIconButton(_scenarioManageMode, "##pmScenarioManage", Accent,
-                "调整情景模式顺序", "结束调整情景模式顺序"))
+        if (DrawScenarioManageIconButton(_scenarioManageMode))
         {
             _scenarioManageMode = !_scenarioManageMode;
             _dragScenarioIndex = -1;
@@ -755,6 +762,8 @@ internal sealed class MainWindow : Window
 
         // 分组标题下方一行简短的功能说明。
         ImGui.TextColored(Gray, "同一时间只启用一个情景，切换时自动开关各情景独有插件。");
+        if (_scenarioManageMode)
+            ImGui.TextColored(Accent, "拖动以修改情景模式顺序");
         ImGui.Spacing();
 
         // 标题下方居中显示「所有情景模式」标签。
@@ -916,6 +925,8 @@ internal sealed class MainWindow : Window
 
         ImGui.Spacing();
         ImGui.TextColored(Gray, "始终开启且优先级最高，不会因情景切换或手动关闭而关闭。");
+        if (_persistentManageMode)
+            ImGui.TextColored(Gold, "点击右侧红色叉号以移出常驻开启");
         ImGui.Spacing();
 
         if (persistentEntries.Count > 0)
@@ -943,9 +954,9 @@ internal sealed class MainWindow : Window
             DrawQuickSectionDivider(quickContentLeftX);
             var favoriteRowTop = ImGui.GetCursorScreenPos().Y;
             var favoriteTabHeight = DrawSectionTitleTab("快捷方式", Favorite);
-            // 标题不显示数量；管理按钮紧跟标题，用排序图标（上下双箭头）表示，不写“管理/取消”文字。
+            // 标题不显示数量；管理按钮紧跟标题，用清楚的粉色小齿轮图标进入管理模式（拖动排序 / 移出）。
             SameLineCentered(favoriteRowTop, favoriteTabHeight, 8f, 20f);
-            if (DrawFavoriteManageIconButton(_favoriteManageMode, inactiveTooltip: "管理快捷方式（调整顺序 / 移出）", activeTooltip: "结束管理快捷方式（调整顺序 / 移出）"))
+            if (DrawFavoriteManageGearButton(_favoriteManageMode))
             {
                 _favoriteManageMode = !_favoriteManageMode;
                 _dragFavoriteIndex = -1;
@@ -953,6 +964,8 @@ internal sealed class MainWindow : Window
 
             ImGui.Spacing();
             ImGui.TextColored(Gray, "常用插件的独立快捷开关，不受情景切换影响。");
+            if (_favoriteManageMode)
+                ImGui.TextColored(Favorite, "拖动以修改快捷方式顺序；点击右侧红色叉号以移出快捷方式");
             ImGui.Spacing();
 
             // 快捷方式条目：固定 4 列网格，4 个条目 + 3 个间距正好等于内容区宽度（与情景 7 列、常驻 5 列左右边缘对齐）。
@@ -981,7 +994,7 @@ internal sealed class MainWindow : Window
             DrawQuickSectionDivider(quickContentLeftX);
             DrawSectionTitleTab("其他开启", Teal);
             ImGui.Spacing();
-            ImGui.TextColored(Gray, "未归入情景模式、常驻开启或快捷方式的已开启插件。");
+            ImGui.TextColored(Gray, "当前已开启，但未由常驻开启、快捷方式或当前激活情景模式管理的插件。");
             ImGui.Spacing();
 
             // 外观与尺寸与快捷方式条目一致（3 列、同宽 240px）；这些条目固定是已开启状态，不使用绿色强调边框。
@@ -1168,21 +1181,22 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 收集「其他开启」分组插件：已开启（WantEnabled）且未被任何情景模式（Groups 成员）、快捷方式、
-    /// 常驻开启管理的已安装插件，排除插件管理器自身；按插件扫描列表（名称排序）返回。
+    /// 收集「其他开启」分组插件：已开启（WantEnabled）且未被常驻开启、快捷方式或当前激活情景模式管理的已安装插件，
+    /// 排除插件管理器自身；属于未激活情景模式的插件若当前已开启，也算“其他开启”。按插件扫描列表（名称排序）返回。
     /// </summary>
     private List<PluginEntry> CollectOtherEnabledEntries()
     {
         var managed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var group in _config.Groups)
-        {
-            foreach (var name in group.Plugins)
-                managed.Add(name);
-        }
-        foreach (var name in _config.Favorites)
-            managed.Add(name);
         foreach (var name in _config.PersistentPlugins)
             managed.Add(name);
+        foreach (var name in _config.Favorites)
+            managed.Add(name);
+        var active = GroupPlanner.GetActiveExclusive(_config);
+        if (active != null)
+        {
+            foreach (var name in active.Plugins)
+                managed.Add(name);
+        }
 
         var selfInternalName = _controller.SelfInternalName;
         return _controller.Plugins
@@ -1263,12 +1277,39 @@ internal sealed class MainWindow : Window
         var drawList = ImGui.GetWindowDrawList();
 
         var chipHovered = false;
+        var showFavoriteDropTarget = false;
         if (manageMode)
         {
             // 管理模式下先提交左侧隐形按钮作为拖放项；右侧留给红色删除叉号，避免两个可点区域重叠导致误触。
             var dragWidth = MathF.Max(20f, width - FavoriteChipPadding - PersistentChipDeleteSize - 4f);
             ImGui.InvisibleButton($"##pmFavDrag_{p.InternalName}", new Vector2(dragWidth, height));
             chipHovered = ImGui.IsItemHovered();
+
+            // 必须在隐形按钮提交后立刻注册拖放源/目标（中间不能再插入其他 ImGui 项），否则目标判定与黄色高亮会失效。
+            if (ImGui.BeginDragDropSource())
+            {
+                _dragFavoriteIndex = index;
+                ImGui.SetDragDropPayload(FavoriteDragPayloadType, new byte[] { 1 }, (ImGuiCond)0);
+                ImGui.TextUnformatted("快捷方式：" + p.Name);
+                ImGui.EndDragDropSource();
+            }
+
+            if (ImGui.BeginDragDropTarget())
+            {
+                // 关闭 ImGui 默认按 LastItemData 画的黄框（会被前面工具/布局影响而偏移），
+                // 改为按整张快捷方式卡片的精确范围在卡片绘制完成后自绘目标高亮框。
+                var payload = ImGui.AcceptDragDropPayload(FavoriteDragPayloadType, ImGuiDragDropFlags.AcceptNoDrawDefaultRect);
+                if (!payload.IsNull && _dragFavoriteIndex >= 0 && _dragFavoriteIndex != index)
+                {
+                    showFavoriteDropTarget = true;
+                    if (payload.IsDelivery())
+                    {
+                        MoveFavoriteByDisplayedIndex(_dragFavoriteIndex, index);
+                        _dragFavoriteIndex = -1;
+                    }
+                }
+                ImGui.EndDragDropTarget();
+            }
         }
 
         // 圆角底板统一为原来的近透明浅色（不再整块高亮）；开启状态仅用绿色边框区分，未开启保持原来的浅色描边。
@@ -1304,8 +1345,9 @@ internal sealed class MainWindow : Window
         var nameLeft = p0.X + FavoriteChipPadding + FavoriteIconSize + 6f;
         var namePos = new Vector2(nameLeft, p0.Y + MathF.Round((height - ImGui.GetTextLineHeight()) * 0.5f));
         drawList.AddText(namePos, ImGui.GetColorU32(isOn ? new Vector4(0.96f, 0.97f, 1f, 1f) : new Vector4(0.74f, 0.78f, 0.86f, 1f)), nameText);
-        // 名称被英文缩写或省略截断时，悬停名称区域显示完整名称。
+        // 名称被英文缩写或省略截断时，悬停名称区域显示完整名称（拖动过程中不弹出，避免遮挡拖放目标）。
         if (nameText != p.Name
+            && _dragFavoriteIndex < 0
             && ImGui.IsMouseHoveringRect(new Vector2(nameLeft, p0.Y), new Vector2(nameLeft + FavoriteItemNameMaxWidth(), p0.Y + height)))
             ImGui.SetTooltip(p.Name);
 
@@ -1316,24 +1358,20 @@ internal sealed class MainWindow : Window
 
         if (manageMode)
         {
-            // 管理模式：条目既是拖放源也是拖放目标（拖拽区域为左侧整块隐形按钮，提交顺序保持在最前）。
-            if (ImGui.BeginDragDropSource())
-            {
-                _dragFavoriteIndex = index;
-                ImGui.SetDragDropPayload(FavoriteDragPayloadType, new byte[] { 1 }, (ImGuiCond)0);
-                ImGui.TextUnformatted("快捷方式：" + p.Name);
-                ImGui.EndDragDropSource();
-            }
+            // 目标高亮框在卡片内容绘制完成后统一画在最上层，避免被底板/名称/图标遮住；
+            // 除拖放目标判定外，再用拖动下标 + 鼠标悬停整卡作为兜底，保证黄框不会因目标判定时序丢失。
+            if (!showFavoriteDropTarget
+                && _dragFavoriteIndex >= 0
+                && _dragFavoriteIndex != index
+                && ImGui.IsMouseDown(ImGuiMouseButton.Left)
+                && ImGui.IsMouseHoveringRect(p0, p0 + size))
+                showFavoriteDropTarget = true;
 
-            if (ImGui.BeginDragDropTarget())
+            if (showFavoriteDropTarget)
             {
-                var payload = ImGui.AcceptDragDropPayload(FavoriteDragPayloadType, (ImGuiDragDropFlags)0);
-                if (!payload.IsNull && payload.IsDelivery() && _dragFavoriteIndex >= 0 && _dragFavoriteIndex != index)
-                {
-                    MoveFavoriteByDisplayedIndex(_dragFavoriteIndex, index);
-                    _dragFavoriteIndex = -1;
-                }
-                ImGui.EndDragDropTarget();
+                var boxMin = p0 + new Vector2(1f, 1f);
+                var boxMax = p0 + size - new Vector2(1f, 1f);
+                drawList.AddRect(boxMin, boxMax, ImGui.GetColorU32(new Vector4(0.95f, 0.78f, 0.40f, 0.98f)), 5f, 0, 2.4f);
             }
 
             // 右侧红色圆形叉号：点击后弹窗确认再移出快捷方式（与常驻开启管理一致）。
@@ -2825,57 +2863,63 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// 常驻标题后的“管理常驻”图标按钮：自绘垃圾桶图标（不依赖字体是否含符号字形），
-    /// 点击进入/退出常驻管理模式（开启后条目右侧出现红色叉号，可把插件移出常驻）；
-    /// 激活时金色高亮底板 + 亮色图标表示正在管理中，悬停高亮并提示。
+    /// 情景模式标题后的“管理情景模式”齿轮按钮（浅蓝色主题）：点击进入/退出拖动排序模式。
     /// </summary>
-    private static bool DrawPersistentManageIconButton(bool active)
-    {
-        const float size = 20f;
-        var min = ImGui.GetCursorScreenPos();
-        var max = min + new Vector2(size, size);
-        var clicked = ImGui.InvisibleButton("##pmPersistentManage", new Vector2(size, size));
-        var hovered = ImGui.IsItemHovered();
-        if (hovered)
-            ImGui.SetTooltip(active ? "结束管理常驻" : "管理常驻（移出插件）");
-
-        var drawList = ImGui.GetWindowDrawList();
-        if (active)
-        {
-            drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(0.95f, 0.80f, 0.45f, 0.22f)), 4f);
-            drawList.AddRect(min, max, ImGui.GetColorU32(new Vector4(0.95f, 0.80f, 0.45f, 0.70f)), 4f);
-        }
-        else if (hovered)
-        {
-            drawList.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.10f)), 4f);
-        }
-
-        var color = ImGui.GetColorU32(active
-            ? new Vector4(1f, 0.88f, 0.60f, 1f)
-            : hovered
-                ? new Vector4(0.98f, 0.86f, 0.58f, 1f)
-                : new Vector4(0.72f, 0.64f, 0.46f, 1f));
-
-        // 垃圾桶：桶盖 + 提手 + 桶身（两侧竖线 + 底边）+ 桶内竖纹。
-        drawList.AddLine(min + new Vector2(5.2f, 6.4f), min + new Vector2(14.8f, 6.4f), color, 1.7f);
-        drawList.AddLine(min + new Vector2(8.4f, 6.2f), min + new Vector2(8.4f, 4.6f), color, 1.5f);
-        drawList.AddLine(min + new Vector2(8.4f, 4.6f), min + new Vector2(11.6f, 4.6f), color, 1.5f);
-        drawList.AddLine(min + new Vector2(11.6f, 4.6f), min + new Vector2(11.6f, 6.2f), color, 1.5f);
-        drawList.AddLine(min + new Vector2(6.4f, 8.2f), min + new Vector2(7.0f, 15.6f), color, 1.6f);
-        drawList.AddLine(min + new Vector2(13.6f, 8.2f), min + new Vector2(13.0f, 15.6f), color, 1.6f);
-        drawList.AddLine(min + new Vector2(7.0f, 15.6f), min + new Vector2(13.0f, 15.6f), color, 1.6f);
-        drawList.AddLine(min + new Vector2(10f, 9.6f), min + new Vector2(10f, 13.8f), color, 1.3f);
-
-        return clicked;
-    }
+    private bool DrawScenarioManageIconButton(bool active) => DrawManageGearButton(
+        active,
+        "##pmScenarioManage",
+        new Vector4(0.55f, 0.75f, 1.00f, 1f),
+        new Vector4(0.70f, 0.85f, 1.00f, 1f),
+        new Vector4(0.70f, 0.85f, 1.00f, 1f),
+        new Vector4(0.55f, 0.75f, 1.00f, 0.22f),
+        new Vector4(0.55f, 0.75f, 1.00f, 0.70f),
+        "调整情景模式顺序",
+        "结束调整情景模式顺序");
 
     /// <summary>
-    /// 快捷方式标题后的“管理快捷方式（拖动排序）”图标按钮：自绘上下双箭头（不依赖字体是否含符号字形），
-    /// 点击进入/退出拖动排序模式；激活时用对应主题色高亮底板 + 亮色图标表示正在管理中，悬停高亮并提示。
-    /// 未传 <paramref name="themeColor"/> 时沿用快捷方式的粉色；情景模式标题后的同款按钮传入标题文字色，使其与标题同色。
+    /// 常驻标题后的“管理常驻”齿轮按钮（金色主题）：点击进入/退出常驻管理模式
+    /// （开启后条目右侧出现红色叉号，可把插件移出常驻）。
     /// </summary>
-    private static bool DrawFavoriteManageIconButton(bool active, string id = "##pmFavManage", Vector4? themeColor = null,
-        string inactiveTooltip = "调整顺序", string activeTooltip = "结束调整顺序")
+    private bool DrawPersistentManageIconButton(bool active) => DrawManageGearButton(
+        active,
+        "##pmPersistentManage",
+        new Vector4(0.72f, 0.64f, 0.46f, 1f),
+        new Vector4(0.98f, 0.86f, 0.58f, 1f),
+        new Vector4(1f, 0.88f, 0.60f, 1f),
+        new Vector4(0.95f, 0.80f, 0.45f, 0.22f),
+        new Vector4(0.95f, 0.80f, 0.45f, 0.70f),
+        "管理常驻（移出插件）",
+        "结束管理常驻");
+
+    /// <summary>
+    /// 快捷方式标题后的“管理快捷方式”齿轮按钮（粉色主题）：点击进入/退出管理模式
+    /// （拖动调整顺序、条目右侧红叉移出）。
+    /// </summary>
+    private bool DrawFavoriteManageGearButton(bool active) => DrawManageGearButton(
+        active,
+        "##pmFavManage",
+        new Vector4(0.72f, 0.60f, 0.66f, 1f),
+        new Vector4(0.98f, 0.82f, 0.88f, 1f),
+        new Vector4(1f, 0.80f, 0.86f, 1f),
+        new Vector4(0.98f, 0.66f, 0.74f, 0.22f),
+        new Vector4(0.98f, 0.66f, 0.74f, 0.70f),
+        "管理快捷方式（调整顺序 / 移出）",
+        "结束管理快捷方式（调整顺序 / 移出）");
+
+    /// <summary>
+    /// 首页各分组共用的“管理”小齿轮按钮：统一使用 docs\manage-gear.png 渲染的对称 8 齿齿轮贴图，
+    /// 贴图缺失时回退为自绘 8 齿齿轮；按分组主题色着色，激活时带主题色高亮底板。
+    /// </summary>
+    private bool DrawManageGearButton(
+        bool active,
+        string id,
+        Vector4 normalColor,
+        Vector4 hoverColor,
+        Vector4 activeColor,
+        Vector4 activeFillColor,
+        Vector4 activeBorderColor,
+        string inactiveTooltip,
+        string activeTooltip)
     {
         const float size = 20f;
         var min = ImGui.GetCursorScreenPos();
@@ -2886,29 +2930,6 @@ internal sealed class MainWindow : Window
             ImGui.SetTooltip(active ? activeTooltip : inactiveTooltip);
 
         var drawList = ImGui.GetWindowDrawList();
-        Vector4 normalColor, hoverColor, activeColor, activeFillColor, activeBorderColor;
-        if (themeColor.HasValue)
-        {
-            var theme = themeColor.Value;
-            normalColor = theme;
-            hoverColor = new Vector4(
-                MathF.Min(1f, theme.X + 0.15f),
-                MathF.Min(1f, theme.Y + 0.10f),
-                MathF.Min(1f, theme.Z + 0.05f),
-                1f);
-            activeColor = hoverColor;
-            activeFillColor = new Vector4(theme.X, theme.Y, theme.Z, 0.22f);
-            activeBorderColor = new Vector4(theme.X, theme.Y, theme.Z, 0.70f);
-        }
-        else
-        {
-            normalColor = new Vector4(0.72f, 0.60f, 0.66f, 1f);
-            hoverColor = new Vector4(0.98f, 0.82f, 0.88f, 1f);
-            activeColor = new Vector4(1f, 0.80f, 0.86f, 1f);
-            activeFillColor = new Vector4(0.98f, 0.66f, 0.74f, 0.22f);
-            activeBorderColor = new Vector4(0.98f, 0.66f, 0.74f, 0.70f);
-        }
-
         if (active)
         {
             drawList.AddRectFilled(min, max, ImGui.GetColorU32(activeFillColor), 4f);
@@ -2921,20 +2942,28 @@ internal sealed class MainWindow : Window
 
         var color = ImGui.GetColorU32(active ? activeColor : hovered ? hoverColor : normalColor);
 
-        // 上下双箭头（排序/拖动）：左箭头向上、右箭头向下。
-        var upX = min.X + 7f;
-        var downX = min.X + 13f;
-        var topY = min.Y + 4.5f;
-        var bottomY = min.Y + 15.5f;
-        drawList.AddLine(new Vector2(upX, bottomY), new Vector2(upX, topY), color, 1.8f);
-        drawList.AddLine(new Vector2(upX, topY), new Vector2(upX - 2.8f, topY + 3.0f), color, 1.8f);
-        drawList.AddLine(new Vector2(upX, topY), new Vector2(upX + 2.8f, topY + 3.0f), color, 1.8f);
-        drawList.AddLine(new Vector2(downX, topY), new Vector2(downX, bottomY), color, 1.8f);
-        drawList.AddLine(new Vector2(downX, bottomY), new Vector2(downX - 2.8f, bottomY - 3.0f), color, 1.8f);
-        drawList.AddLine(new Vector2(downX, bottomY), new Vector2(downX + 2.8f, bottomY - 3.0f), color, 1.8f);
+        // 优先使用 64×64 透明底矢量齿轮贴图，按 20×20 绘制；8 齿完全对称、带抗锯齿。
+        if (_manageGearTexture != null && _manageGearTexture.TryGetWrap(out var wrap, out _))
+        {
+            var inset = new Vector2(1f, 1f);
+            drawList.AddImage(wrap.Handle, min + inset, max - inset, Vector2.Zero, Vector2.One, color);
+            return clicked;
+        }
+
+        // 贴图缺失时的回退：8 齿四向对称简化齿轮。
+        var center = min + new Vector2(size * 0.5f, size * 0.5f);
+        drawList.AddCircle(center, 5.3f, color, 32, 2.5f);
+        const int teeth = 8;
+        for (var i = 0; i < teeth; i++)
+        {
+            var angle = MathF.PI * 2f * i / teeth;
+            var dir = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
+            drawList.AddLine(center + dir * 5.4f, center + dir * 8.3f, color, 2.5f);
+        }
 
         return clicked;
     }
+
 
     /// <summary>名称后的“修改名称”图标按钮：自绘铅笔（不依赖字体是否含符号字形），悬停高亮并提示。</summary>
     private static bool DrawEditIconButton(string id)
