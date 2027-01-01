@@ -945,7 +945,7 @@ internal sealed class MainWindow : Window
             var favoriteTabHeight = DrawSectionTitleTab("快捷方式", Favorite);
             // 标题不显示数量；管理按钮紧跟标题，用排序图标（上下双箭头）表示，不写“管理/取消”文字。
             SameLineCentered(favoriteRowTop, favoriteTabHeight, 8f, 20f);
-            if (DrawFavoriteManageIconButton(_favoriteManageMode, inactiveTooltip: "调整快捷方式顺序", activeTooltip: "结束调整快捷方式顺序"))
+            if (DrawFavoriteManageIconButton(_favoriteManageMode, inactiveTooltip: "管理快捷方式（调整顺序 / 移出）", activeTooltip: "结束管理快捷方式（调整顺序 / 移出）"))
             {
                 _favoriteManageMode = !_favoriteManageMode;
                 _dragFavoriteIndex = -1;
