@@ -87,6 +87,9 @@ internal sealed class MainWindow : Window
     private string? _pendingRemovePersistentId;
     private string? _pendingRemovePersistentName;
     private bool _openRemovePersistentPopup;
+    private string? _pendingRemoveFavoriteId;
+    private string? _pendingRemoveFavoriteName;
+    private bool _openRemoveFavoritePopup;
 
     // ---- 通用提示弹窗（代替悬停提示/聊天栏提示：错误、忙碌、被锁定原因、导入结果等用模态弹窗明确告知） ----
     private string? _alertMessage;
@@ -169,6 +172,8 @@ internal sealed class MainWindow : Window
         _pendingDeleteGroupId = null;
         _pendingRemovePersistentId = null;
         _pendingRemovePersistentName = null;
+        _pendingRemoveFavoriteId = null;
+        _pendingRemoveFavoriteName = null;
         _alertMessage = null;
         _openAlertPopup = false;
         if (_controller.InitError != null)
@@ -370,6 +375,7 @@ internal sealed class MainWindow : Window
 
         DrawDeleteConfirmPopup();
         DrawRemovePersistentConfirmPopup();
+        DrawRemoveFavoriteConfirmPopup();
         DrawImportPopup();
         DrawAlertPopup();
     }
@@ -428,7 +434,14 @@ internal sealed class MainWindow : Window
         const bool showInstallerButton = true;
         const string installerText = "插件安装器";
         var installerWidth = showInstallerButton ? MathF.Ceiling(ImGui.CalcTextSize(installerText).X + 20f) : 0f;
-        var installerAreaWidth = showInstallerButton ? installerWidth + 12f : 0f;
+
+        // 「快捷入口」复选框紧挨「插件安装器」按钮左侧：勾选 = 关闭主界面后显示桌面悬浮图标，取消勾选 = 隐藏（取代原右键菜单里的隐藏项）。
+        const string quickAccessText = "快捷入口";
+        const string quickAccessId = "快捷入口##pmQuickAccessToggle";
+        const float quickAccessGap = 14f;
+        var quickAccessWidth = MathF.Ceiling(ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(quickAccessText).X);
+        var rightControlsWidth = installerWidth + quickAccessGap + quickAccessWidth;
+        var rightControlsLeftX = rowLeft + rowWidth - rightControlsWidth;
 
         var busy = _controller.IsBusy;
         const string busyText = "处理中…";
@@ -441,7 +454,7 @@ internal sealed class MainWindow : Window
             ($"已开启 {want}", Accent),
             ($"运行中 {loaded}", Green),
         };
-        var statsMaxWidth = Math.Max(80f, rowWidth - installerAreaWidth - busyWidth);
+        var statsMaxWidth = Math.Max(80f, rowWidth - rightControlsWidth - 12f - busyWidth);
         var statsEndX = rowLeft + statsMaxWidth;
         var footerDrawList = ImGui.GetWindowDrawList();
         var statsX = rowLeft;
@@ -469,10 +482,22 @@ internal sealed class MainWindow : Window
 
         if (busy)
         {
-            var busyX = rowLeft + rowWidth - installerAreaWidth - ImGui.CalcTextSize(busyText).X;
+            var busyX = rightControlsLeftX - 12f - ImGui.CalcTextSize(busyText).X;
             ImGui.SetCursorScreenPos(new Vector2(busyX, textY));
             ImGui.TextColored(Yellow, busyText);
         }
+
+        // 「快捷入口」复选框：与底部行垂直居中，状态即 ShowDesktopIcon（桌面悬浮图标的显示开关）。
+        var checkboxHeight = ImGui.GetFrameHeight();
+        ImGui.SetCursorScreenPos(new Vector2(rightControlsLeftX, contentTopY + MathF.Round((rowHeight - checkboxHeight) * 0.5f)));
+        var showQuickAccess = _config.ShowDesktopIcon;
+        if (ImGui.Checkbox(quickAccessId, ref showQuickAccess))
+        {
+            _config.ShowDesktopIcon = showQuickAccess;
+            _config.Save();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("勾选后关闭主界面时显示悬浮快捷入口图标；取消勾选则隐藏（也可用 /pmgr icon 切换）。");
 
         if (showInstallerButton)
         {
@@ -624,6 +649,54 @@ internal sealed class MainWindow : Window
         ImGui.EndPopup();
     }
 
+    /// <summary>快捷方式管理模式点击红色叉号后的确认弹窗：确认才把该插件移出快捷方式，取消则保持原样。</summary>
+    private void DrawRemoveFavoriteConfirmPopup()
+    {
+        if (_openRemoveFavoritePopup)
+        {
+            ImGui.OpenPopup("移出快捷方式##pmRemoveFavoritePopup");
+            _openRemoveFavoritePopup = false;
+        }
+
+        if (!ImGui.BeginPopupModal("移出快捷方式##pmRemoveFavoritePopup", ImGuiWindowFlags.AlwaysAutoResize))
+            return;
+
+        var id = _pendingRemoveFavoriteId;
+        var displayName = _pendingRemoveFavoriteName;
+        if (string.IsNullOrEmpty(id) || !_config.Favorites.Contains(id, StringComparer.Ordinal))
+        {
+            _pendingRemoveFavoriteId = null;
+            _pendingRemoveFavoriteName = null;
+            ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+            return;
+        }
+
+        var entry = FindEntry(id);
+        var name = entry?.Name ?? displayName ?? id;
+        ImGui.TextColored(Accent, $"确定把「{name}」移出快捷方式吗？");
+        ImGui.TextWrapped("移出后首页快捷方式区不再显示该插件；不会改变插件当前的开启或关闭状态。");
+        ImGui.Spacing();
+
+        if (ImGui.Button("移出##pmRemoveFavoriteYes", new Vector2(110f, 0f)))
+        {
+            GroupPlanner.RemoveFavorite(_config, id);
+            _config.Save();
+            _pendingRemoveFavoriteId = null;
+            _pendingRemoveFavoriteName = null;
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("取消##pmRemoveFavoriteNo", new Vector2(110f, 0f)))
+        {
+            _pendingRemoveFavoriteId = null;
+            _pendingRemoveFavoriteName = null;
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
+    }
+
     /// <summary>通用模态提示弹窗：显示错误、忙碌、被锁定原因、导入结果等必须让用户明确看到的信息（代替悬停提示与聊天栏提示）。</summary>
     private void DrawAlertPopup()
     {
@@ -663,7 +736,8 @@ internal sealed class MainWindow : Window
         var scenarioTabHeight = DrawSectionTitleTab("情景模式", Accent);
         // 与快捷方式一致：标题旁的排序图标进入/退出拖动排序模式；拖动情景按钮可调整首页与情景模式页的顺序。
         SameLineCentered(scenarioRowTop, scenarioTabHeight, 8f, 20f);
-        if (DrawFavoriteManageIconButton(_scenarioManageMode, "##pmScenarioManage", Accent))
+        if (DrawFavoriteManageIconButton(_scenarioManageMode, "##pmScenarioManage", Accent,
+                "调整情景模式顺序", "结束调整情景模式顺序"))
         {
             _scenarioManageMode = !_scenarioManageMode;
             _dragScenarioIndex = -1;
@@ -868,7 +942,7 @@ internal sealed class MainWindow : Window
             var favoriteTabHeight = DrawSectionTitleTab("快捷方式", Favorite);
             // 标题不显示数量；管理按钮紧跟标题，用排序图标（上下双箭头）表示，不写“管理/取消”文字。
             SameLineCentered(favoriteRowTop, favoriteTabHeight, 8f, 20f);
-            if (DrawFavoriteManageIconButton(_favoriteManageMode))
+            if (DrawFavoriteManageIconButton(_favoriteManageMode, inactiveTooltip: "调整快捷方式顺序", activeTooltip: "结束调整快捷方式顺序"))
             {
                 _favoriteManageMode = !_favoriteManageMode;
                 _dragFavoriteIndex = -1;
@@ -1142,7 +1216,8 @@ internal sealed class MainWindow : Window
     /// 首页快捷方式条目：图标 + 名称 + 图形化开关（用胶囊滑块的颜色与圆钮位置表示开关，不用文字）。
     /// 普通模式：点击滑块单独开关该插件——被常驻/当前情景持有时锁定为开（压暗不可点，悬停提示持有者），
     /// 处于关闭状态时可直接开启，未被锁定时可自由开关。
-    /// 管理（拖动排序）模式：整块条目作为拖放源与拖放目标，按住拖到另一条目上即可调整快捷方式顺序（立即保存）；此时开关仅作图形展示。
+    /// 管理（拖动排序 / 删除）模式：左侧整块条目作为拖放源与拖放目标，按住拖到另一条目上即可调整快捷方式顺序（立即保存）；
+    /// 右侧显示红色圆形叉号按钮，点击弹窗确认后把该插件移出快捷方式；此时开关不再绘制。
     /// </summary>
     private void DrawFavoriteItem(PluginEntry p, bool busy, int index, bool manageMode, bool emphasizeOn = true)
     {
@@ -1161,8 +1236,9 @@ internal sealed class MainWindow : Window
         var chipHovered = false;
         if (manageMode)
         {
-            // 管理模式下先提交整块隐形按钮作为拖放项（同时承担布局占位）。
-            ImGui.InvisibleButton($"##pmFavDrag_{p.InternalName}", size);
+            // 管理模式下先提交左侧隐形按钮作为拖放项；右侧留给红色删除叉号，避免两个可点区域重叠导致误触。
+            var dragWidth = MathF.Max(20f, width - FavoriteChipPadding - PersistentChipDeleteSize - 4f);
+            ImGui.InvisibleButton($"##pmFavDrag_{p.InternalName}", new Vector2(dragWidth, height));
             chipHovered = ImGui.IsItemHovered();
         }
 
@@ -1211,9 +1287,7 @@ internal sealed class MainWindow : Window
 
         if (manageMode)
         {
-            // 管理模式：开关只画图形不可点；整块条目既是拖放源也是拖放目标。
-            DrawToggleSwitchVisual(switchPos, isOn, !locked && !p.IsBusyState, false, FavoriteSwitchWidth, FavoriteSwitchHeight);
-
+            // 管理模式：条目既是拖放源也是拖放目标（拖拽区域为左侧整块隐形按钮，提交顺序保持在最前）。
             if (ImGui.BeginDragDropSource())
             {
                 _dragFavoriteIndex = index;
@@ -1233,6 +1307,23 @@ internal sealed class MainWindow : Window
                 ImGui.EndDragDropTarget();
             }
 
+            // 右侧红色圆形叉号：点击后弹窗确认再移出快捷方式（与常驻开启管理一致）。
+            var delPos = p0 + new Vector2(width - FavoriteChipPadding - PersistentChipDeleteSize,
+                MathF.Round((height - PersistentChipDeleteSize) * 0.5f));
+            ImGui.SetCursorScreenPos(delPos);
+            var deleteClicked = DrawPersistentDeleteButton($"##pmFavoriteDelete_{p.InternalName}", PersistentChipDeleteSize, out var deleteHovered);
+            if (deleteHovered)
+                ImGui.SetTooltip("移出快捷方式");
+            if (deleteClicked && !busy)
+            {
+                _pendingRemoveFavoriteId = p.InternalName;
+                _pendingRemoveFavoriteName = p.Name;
+                _openRemoveFavoritePopup = true;
+            }
+
+            // 用完整条目尺寸的 Dummy 占位，供外层按 GetItemRectMax() 自动换行。
+            ImGui.SetCursorScreenPos(p0);
+            ImGui.Dummy(size);
             return;
         }
 
@@ -1322,7 +1413,9 @@ internal sealed class MainWindow : Window
             // 管理模式：右侧红色圆形叉号（唯一可点击区域），点击把该插件移出常驻。
             var delPos = p0 + new Vector2(width - FavoriteChipPadding - PersistentChipDeleteSize, MathF.Round((height - PersistentChipDeleteSize) * 0.5f));
             ImGui.SetCursorScreenPos(delPos);
-            var clicked = DrawPersistentDeleteButton($"##pmPersistentDelete_{p.InternalName}", PersistentChipDeleteSize, out _);
+            var clicked = DrawPersistentDeleteButton($"##pmPersistentDelete_{p.InternalName}", PersistentChipDeleteSize, out var deleteHovered);
+            if (deleteHovered)
+                ImGui.SetTooltip("移出常驻开启");
             if (clicked && !busy)
             {
                 // 先弹窗确认，确认后再真正移出常驻开启（避免误点红色叉号立即移除）。
@@ -2667,6 +2760,8 @@ internal sealed class MainWindow : Window
         var max = min + new Vector2(size, size);
         var clicked = ImGui.InvisibleButton("##pmPersistentManage", new Vector2(size, size));
         var hovered = ImGui.IsItemHovered();
+        if (hovered)
+            ImGui.SetTooltip(active ? "结束管理常驻" : "管理常驻（移出插件）");
 
         var drawList = ImGui.GetWindowDrawList();
         if (active)
@@ -2703,13 +2798,16 @@ internal sealed class MainWindow : Window
     /// 点击进入/退出拖动排序模式；激活时用对应主题色高亮底板 + 亮色图标表示正在管理中，悬停高亮并提示。
     /// 未传 <paramref name="themeColor"/> 时沿用快捷方式的粉色；情景模式标题后的同款按钮传入标题文字色，使其与标题同色。
     /// </summary>
-    private static bool DrawFavoriteManageIconButton(bool active, string id = "##pmFavManage", Vector4? themeColor = null)
+    private static bool DrawFavoriteManageIconButton(bool active, string id = "##pmFavManage", Vector4? themeColor = null,
+        string inactiveTooltip = "调整顺序", string activeTooltip = "结束调整顺序")
     {
         const float size = 20f;
         var min = ImGui.GetCursorScreenPos();
         var max = min + new Vector2(size, size);
         var clicked = ImGui.InvisibleButton(id, new Vector2(size, size));
         var hovered = ImGui.IsItemHovered();
+        if (hovered && !string.IsNullOrEmpty(active ? activeTooltip : inactiveTooltip))
+            ImGui.SetTooltip(active ? activeTooltip : inactiveTooltip);
 
         var drawList = ImGui.GetWindowDrawList();
         Vector4 normalColor, hoverColor, activeColor, activeFillColor, activeBorderColor;

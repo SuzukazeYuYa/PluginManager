@@ -44,7 +44,11 @@ public sealed class Plugin : IDalamudPlugin
         _window = new MainWindow(_config, controller, () => _commands.ProcessCommand("/xlplugins"));
         _windows.AddWindow(_window);
 
-        _desktopIcon = new DesktopIconWindow(_config, LoadDesktopIconTexture(pluginInterface, textures, log), OpenWindow);
+        _desktopIcon = new DesktopIconWindow(
+            _config,
+            LoadDesktopIconTexture(pluginInterface, textures, log),
+            OpenWindow,
+            () => _commands.ProcessCommand("/xlplugins"));
         _windows.AddWindow(_desktopIcon);
 
         _pluginInterface.UiBuilder.Draw += OnDraw;

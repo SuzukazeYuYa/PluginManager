@@ -12,7 +12,7 @@ namespace PluginManager.UI;
 /// <summary>
 /// 桌面悬浮图标（悬浮窗）：无标题栏、无背景的透明小窗口，只绘制一枚齿轮图标（images\desktop-icon.png，周围透明）。
 /// 交互：左键单击打开主界面（随后自动隐藏，主界面关闭后由 <see cref="Plugin"/> 每帧重新显示本窗口）；
-/// 按住左键拖动移动位置，位置写入配置（右键菜单勾选「锁定位置」后禁止拖动）；右键弹出菜单「打开插件管理器 / 隐藏悬浮图标 / 图标大小滑块 / 重置大小 / 锁定位置 / 恢复默认位置」。
+/// 按住左键拖动移动位置，位置写入配置（右键菜单勾选「锁定位置」后禁止拖动）；右键弹出菜单「打开插件管理器 / 卫月插件安装器（浅红色） / 图标大小滑块 / 重置大小 / 锁定位置 / 恢复默认位置」；显示/隐藏入口在主界面底部「快捷入口」复选框与本窗口 IsOpen 状态控制。
 /// </summary>
 internal sealed class DesktopIconWindow : Window
 {
@@ -35,9 +35,13 @@ internal sealed class DesktopIconWindow : Window
 
     private const string ContextMenuId = "##PM_DESKTOP_ICON_MENU";
 
+    /// <summary>右键菜单中「卫月插件安装器」一项使用的浅红色文字。</summary>
+    private static readonly Vector4 InstallerMenuItemColor = new(1.00f, 0.64f, 0.62f, 1f);
+
     private readonly Configuration _config;
     private readonly ISharedImmediateTexture? _iconTexture;
     private readonly Action _openMain;
+    private readonly Action _openPluginInstaller;
 
     private bool _dragging;
     private bool _dragMoved;
@@ -51,12 +55,13 @@ internal sealed class DesktopIconWindow : Window
     /// <summary>OnOpen 时拿不到有效屏幕尺寸，改为在进入 Draw 后（屏幕尺寸必然有效）再落位。</summary>
     private bool _pendingPositionOnDraw;
 
-    public DesktopIconWindow(Configuration config, ISharedImmediateTexture? iconTexture, Action openMain)
+    public DesktopIconWindow(Configuration config, ISharedImmediateTexture? iconTexture, Action openMain, Action openPluginInstaller)
         : base("###MuAiPluginManagerDesktopIcon")
     {
         _config = config;
         _iconTexture = iconTexture;
         _openMain = openMain;
+        _openPluginInstaller = openPluginInstaller;
 
         RespectCloseHotkey = false;
         DisableWindowSounds = true;
@@ -222,13 +227,11 @@ internal sealed class DesktopIconWindow : Window
         if (ImGui.MenuItem("打开插件管理器"))
             _openMain();
 
-        if (ImGui.MenuItem("隐藏悬浮图标"))
-        {
-            _config.ShowDesktopIcon = false;
-            _config.Save();
-            _savePending = false;
-            IsOpen = false;
-        }
+        ImGui.PushStyleColor(ImGuiCol.Text, InstallerMenuItemColor);
+        var openInstaller = ImGui.MenuItem("卫月插件安装器");
+        ImGui.PopStyleColor();
+        if (openInstaller)
+            _openPluginInstaller();
 
         ImGui.Separator();
 
