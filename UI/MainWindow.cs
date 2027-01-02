@@ -708,19 +708,27 @@ internal sealed class MainWindow : Window
     /// <summary>通用模态提示弹窗：显示错误、忙碌、被锁定原因、导入结果等必须让用户明确看到的信息（代替悬停提示与聊天栏提示）。</summary>
     private void DrawAlertPopup()
     {
+        // 提示弹窗固定为原先紧凑宽度（约 132px）的两倍，避免长提示每行只塞几个字。
+        const float alertPopupWidth = 264f;
         if (_openAlertPopup)
         {
             ImGui.OpenPopup("提示##pmAlertPopup");
             _openAlertPopup = false;
         }
 
+        ImGui.SetNextWindowSizeConstraints(
+            new Vector2(alertPopupWidth, 0f),
+            new Vector2(alertPopupWidth, float.MaxValue));
         if (!ImGui.BeginPopupModal("提示##pmAlertPopup", ImGuiWindowFlags.AlwaysAutoResize))
             return;
 
         ImGui.TextColored(Accent, "插件管理器");
         ImGui.TextWrapped(_alertMessage ?? string.Empty);
         ImGui.Spacing();
-        if (ImGui.Button("确定##pmAlertOk", new Vector2(110f, 0f)))
+        const float okButtonWidth = 110f;
+        var centeredX = ImGui.GetCursorPosX() + MathF.Max(0f, (ImGui.GetContentRegionAvail().X - okButtonWidth) * 0.5f);
+        ImGui.SetCursorPosX(centeredX);
+        if (ImGui.Button("确定##pmAlertOk", new Vector2(okButtonWidth, 0f)))
         {
             _alertMessage = null;
             ImGui.CloseCurrentPopup();
